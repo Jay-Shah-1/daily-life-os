@@ -2,7 +2,7 @@
    Relative paths throughout so it works under the GitHub Pages
    subpath (/daily-life-os/) as well as at a domain root.
    Bump CACHE_VERSION on every deploy that changes the app shell. */
-const CACHE_VERSION = "v3-voice-manual-stop";
+const CACHE_VERSION = "v4-voice-reliability-qa";
 const CACHE_NAME = "daily-life-os-" + CACHE_VERSION;
 
 const APP_SHELL = [
@@ -39,7 +39,7 @@ self.addEventListener("activate", (event) => {
 });
 
 function isShellCode(url) {
-  return /\/(index\.html|app\.js|styles\.css)$/.test(url.pathname) || url.pathname.endsWith("/");
+  return /\/(index\.html|app\.js|styles\.css|manifest\.webmanifest)$/.test(url.pathname) || url.pathname.endsWith("/");
 }
 
 /* Network-first: always try the freshest copy (so GitHub Pages

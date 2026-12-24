@@ -61,6 +61,16 @@ const MockAI = {
     };
   },
 
+  /**
+   * TODO(real-ai): POST recorded audio blob to backend Whisper endpoint
+   * (docs/ai-adapters.md#audio-transcription). Demo returns no text so
+   * the UI keeps the audio note + keyboard-dictation path instead of
+   * inventing a transcript.
+   */
+  async transcribeAudio(/* blob */) {
+    return { demo: true, text: "", notes: ["Demo: connect a Whisper/backend transcription endpoint to turn audio notes into text automatically."] };
+  },
+
   /** Back-compat alias: fridge photos now go through the same review queue. */
   async analyzeFridge(file) {
     return this.extractReceiptImage(file);
@@ -494,6 +504,29 @@ function isLowStock(item) {
 }
 
 
+/**
+ * Append a speech chunk without duplicating words iOS re-emits across
+ * session restarts (same final twice, or final overlapping the tail).
+ */
+function appendTranscript(existing, chunk) {
+  const base = String(existing || "").trim();
+  const add = String(chunk || "").trim();
+  if (!add) return base;
+  if (!base) return add;
+  const norm = (s) => s.toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
+  const nb = norm(base), na = norm(add);
+  if (nb === na || nb.endsWith(" " + na)) return base; // exact re-emit
+  if (na.startsWith(nb + " ")) return add; // cumulative re-emit
+  // Word-overlap: drop leading words of `add` already at tail of base.
+  const bw = base.split(/\s+/), aw = add.split(/\s+/);
+  for (let k = Math.min(bw.length, aw.length); k > 0; k--) {
+    if (norm(bw.slice(-k).join(" ")) === norm(aw.slice(0, k).join(" "))) {
+      return (base + " " + aw.slice(k).join(" ")).trim();
+    }
+  }
+  return base + " " + add;
+}
+
 /* ------------------------------------------------------------------ */
 /* State + persistence                                                 */
 /* ------------------------------------------------------------------ */
@@ -529,19 +562,40 @@ function seedState() {
   };
 }
 
-/** Migrate older saved state (pre-Fridge-Brain) without losing anything. */
-function migrateState(saved) {
+/** Validate/sanitise persisted state; corrupt shapes must never crash boot. */
+function sanitizeState(saved) {
   const base = seedState();
-  const merged = { ...base, ...saved };
-  if (!Array.isArray(saved.inventory)) {
-    // First run of Fridge Brain on an existing dashboard: seed stock so
-    // the widget is alive; after that, inventory is fully user-owned.
-    merged.inventory = seedInventory();
-  } else {
-    merged.inventory = saved.inventory.map((i) => makeStockItem(i));
-  }
-  return merged;
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return base;
+  const arr = (v, fallback) => (Array.isArray(v) ? v : fallback);
+  const str = (v, d) => (typeof v === "string" ? v : d || "");
+  const out = { ...base };
+  out.tasklists = arr(saved.tasklists, base.tasklists).filter((l) => l && typeof l === "object").map((l) => ({
+    id: str(l.id, uid()), title: str(l.title, "✨ Pin tasklist"), source: str(l.source),
+    createdAt: str(l.createdAt, new Date().toISOString()),
+    tasks: arr(l.tasks, []).filter((t) => t && typeof t === "object").map((t) => ({
+      text: str(t.text), done: !!t.done,
+      priority: ["high", "medium", "low"].includes(t.priority) ? t.priority : "medium",
+      due: typeof t.due === "string" ? t.due : null,
+    })).filter((t) => t.text),
+  }));
+  out.expenses = arr(saved.expenses, base.expenses).filter((e) => e && Number.isFinite(Number(e.amount)))
+    .map((e) => ({ label: str(e.label, "Expense"), amount: Number(e.amount) }));
+  out.shopping = arr(saved.shopping, base.shopping).filter((s) => s && str(s.item))
+    .map((s) => ({ item: str(s.item), done: !!s.done }));
+  out.reminders = arr(saved.reminders, base.reminders).filter((r) => r && str(r.text))
+    .map((r) => ({ text: str(r.text), due: typeof r.due === "string" ? r.due : null }));
+  out.health = arr(saved.health, base.health).filter((h) => h && str(h.text))
+    .map((h) => ({ text: str(h.text), at: str(h.at) }));
+  out.foodLog = arr(saved.foodLog, []).filter((f) => f && typeof f === "object");
+  out.fridgeCards = [];
+  // Only seed inventory when key absent (pre-Fridge-Brain state). An empty
+  // array is user-owned: deleted stock must NOT reappear on reload.
+  out.inventory = Array.isArray(saved.inventory)
+    ? saved.inventory.filter((i) => i && typeof i === "object" && str(i.name)).map((i) => makeStockItem(i))
+    : seedInventory();
+  return out;
 }
+function migrateState(saved) { return sanitizeState(saved); }
 
 let state = loadState();
 
@@ -556,13 +610,18 @@ function loadState() {
   return seedState();
 }
 
+let saveWarned = false;
 function saveState() {
   try {
     if (typeof localStorage !== "undefined") {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     }
   } catch (err) {
-    console.warn("Could not save state (photo previews are not persisted)", err);
+    console.warn("Could not save state", err);
+    if (!saveWarned && typeof document !== "undefined" && els.toast) {
+      saveWarned = true;
+      showToast("⚠️ Couldn't save — browser storage full or blocked. Recent changes may not persist.");
+    }
   }
 }
 
@@ -625,20 +684,20 @@ function renderWidgets() {
     const tasksHtml = list.tasks.map((task, i) => `
       <li class="task-item ${task.done ? "done" : ""}" style="animation-delay:${i * 60}ms">
         <input class="task-check" type="checkbox" ${task.done ? "checked" : ""}
-               data-list="${list.id}" data-index="${i}" aria-label="Mark ${escapeHtml(task.text)} done" />
+               data-list="${escapeHtml(list.id)}" data-index="${i}" aria-label="Mark ${escapeHtml(task.text)} done" />
         <span class="task-text">${escapeHtml(task.text)}</span>
         ${task.due ? `<span class="chip chip-due">${escapeHtml(task.due)}</span>` : ""}
-        <span class="chip chip-${task.priority}">${task.priority}</span>
+        <span class="chip chip-${["high","medium","low"].includes(task.priority)?task.priority:"medium"}">${escapeHtml(task.priority)}</span>
       </li>`).join("");
 
     return `
-    <article class="task-widget" data-widget="${list.id}">
+    <article class="task-widget" data-widget="${escapeHtml(list.id)}">
       <div class="widget-head">
         <div>
           <h3 class="widget-title">${escapeHtml(list.title)}</h3>
           <div class="widget-source">🎙️ ${escapeHtml(list.source || "Pin update")} · ${new Date(list.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div>
         </div>
-        <button class="widget-delete" type="button" data-delete="${list.id}" aria-label="Delete widget">✕</button>
+        <button class="widget-delete" type="button" data-delete="${escapeHtml(list.id)}" aria-label="Delete widget">✕</button>
       </div>
       <div class="progress-wrap">
         <svg class="progress-ring" width="64" height="64" viewBox="0 0 64 64">
@@ -743,6 +802,7 @@ let stockSearchTerm = "";
 let stockFilterCategory = "All";
 
 function consumeStep(item) {
+  if (!item) return 1;
   if (item.unit === "g" || item.unit === "ml") return 100;
   if (item.unit === "kg" || item.unit === "L") return 0.25;
   return 1;
@@ -782,11 +842,11 @@ function renderStock() {
           </span>
         </div>
         <div class="stock-controls-row">
-          <button type="button" class="qty-btn" data-stock-dec="${item.id}" aria-label="Use some ${escapeHtml(item.name)}">−</button>
+          <button type="button" class="qty-btn" data-stock-dec="${escapeHtml(item.id)}" aria-label="Use some ${escapeHtml(item.name)}">−</button>
           <span class="stock-qty">${escapeHtml(formatQty(item))}</span>
-          <button type="button" class="qty-btn" data-stock-inc="${item.id}" aria-label="Add more ${escapeHtml(item.name)}">+</button>
-          ${finished ? "" : `<button type="button" class="ghost-btn mini-btn" data-stock-finish="${item.id}">Finished</button>`}
-          <button type="button" class="widget-delete" data-stock-delete="${item.id}" aria-label="Remove ${escapeHtml(item.name)}">✕</button>
+          <button type="button" class="qty-btn" data-stock-inc="${escapeHtml(item.id)}" aria-label="Add more ${escapeHtml(item.name)}">+</button>
+          ${finished ? "" : `<button type="button" class="ghost-btn mini-btn" data-stock-finish="${escapeHtml(item.id)}">Finished</button>`}
+          <button type="button" class="widget-delete" data-stock-delete="${escapeHtml(item.id)}" aria-label="Remove ${escapeHtml(item.name)}">✕</button>
         </div>
       </li>`;
     }).join("");
@@ -826,10 +886,10 @@ function renderReview() {
   const rows = pendingReview.items.map((item, idx) => `
     <div class="review-row" data-review-row="${idx}">
       <input type="text" value="${escapeHtml(item.name)}" data-rf="name" aria-label="Item name" />
-      <input type="number" min="0" step="any" value="${item.quantity}" data-rf="quantity" aria-label="Quantity" />
+      <input type="number" min="0" step="any" value="${escapeHtml(item.quantity)}" data-rf="quantity" aria-label="Quantity" />
       <select data-rf="unit" aria-label="Unit">${STOCK_UNITS.map((u) => `<option ${u === item.unit ? "selected" : ""}>${u}</option>`).join("")}</select>
       <select data-rf="category" aria-label="Category">${STOCK_CATEGORIES.map((c) => `<option ${c === item.category ? "selected" : ""}>${c}</option>`).join("")}</select>
-      <input type="date" value="${item.expiryDate || ""}" data-rf="expiryDate" aria-label="Expiry date" />
+      <input type="date" value="${escapeHtml(item.expiryDate || "")}" data-rf="expiryDate" aria-label="Expiry date" />
       <button type="button" class="widget-delete" data-review-remove="${idx}" aria-label="Remove row">✕</button>
     </div>`).join("");
   els.reviewQueue.innerHTML = `
@@ -841,7 +901,7 @@ function renderReview() {
         </div>
         ${pendingReview.demo ? `<span class="demo-badge">Demo extraction</span>` : ""}
       </div>
-      ${pendingReview.previewUrl ? `<img class="review-preview" src="${pendingReview.previewUrl}" alt="Uploaded bill or screenshot preview" />` : ""}
+      ${pendingReview.previewUrl ? `<img class="review-preview" src="${escapeHtml(pendingReview.previewUrl)}" alt="Uploaded bill or screenshot preview" />` : ""}
       ${pendingReview.notes && pendingReview.notes.length ? `<p class="status">${pendingReview.notes.map(escapeHtml).join(" ")}</p>` : ""}
       <div class="review-rows">${rows || `<p class="status">No items extracted — paste clearer bill text or add manually.</p>`}</div>
       <div class="capture-actions">
@@ -855,7 +915,7 @@ function renderReview() {
   const confirmBtn = document.getElementById("confirmReviewBtn");
   if (confirmBtn) confirmBtn.addEventListener("click", confirmReview);
   const cancelBtn = document.getElementById("cancelReviewBtn");
-  if (cancelBtn) cancelBtn.addEventListener("click", () => { pendingReview = null; renderReview(); showToast("Review discarded — stock unchanged"); });
+  if (cancelBtn) cancelBtn.addEventListener("click", () => { if (pendingReview && pendingReview.previewUrl) URL.revokeObjectURL(pendingReview.previewUrl); pendingReview = null; renderReview(); showToast("Review discarded — stock unchanged"); });
 }
 
 function readReviewInputs() {
@@ -872,8 +932,11 @@ function readReviewInputs() {
 }
 
 function confirmReview() {
+  if (!pendingReview) return;
   readReviewInputs();
-  const items = pendingReview.items.filter((i) => i.name && i.name.trim() && Number(i.quantity) > 0);
+  const items = pendingReview.items.filter((i) => i.name && i.name.trim() && Number.isFinite(Number(i.quantity)) && Number(i.quantity) > 0);
+  if (!items.length) { showToast("Nothing valid to add — check names and quantities"); return; }
+  if (pendingReview.previewUrl) URL.revokeObjectURL(pendingReview.previewUrl);
   items.forEach((i) => addToStock({ ...i, source: pendingReview.demo ? "receipt-photo-demo" : "receipt-text" }));
   const count = items.length;
   pendingReview = null;
@@ -924,12 +987,14 @@ function setupFridgeBrain() {
 
   document.getElementById("addStockForm").addEventListener("submit", (e) => {
     e.preventDefault();
-    const name = document.getElementById("stockName").value.trim();
-    if (!name) return;
+    const name = document.getElementById("stockName").value.trim().slice(0, 80);
+    const qty = Number(document.getElementById("stockQty").value);
+    if (!name) { showToast("Give the item a name first"); return; }
+    if (!Number.isFinite(qty) || qty <= 0) { showToast("Quantity must be more than 0"); return; }
     const expiry = document.getElementById("stockExpiry").value;
     addToStock({
       name,
-      quantity: Number(document.getElementById("stockQty").value) || 1,
+      quantity: qty,
       unit: document.getElementById("stockUnit").value,
       category: categorySelect.value,
       expiryDate: expiry || undefined,
@@ -955,14 +1020,19 @@ function tasklistTitle(tasks) {
   return "✨ Pin tasklist";
 }
 
+let utteranceInFlight = false;
 async function handleUtterance(text) {
-  const clean = text.trim();
+  if (utteranceInFlight) return; // double-tap must not duplicate widgets
+  const clean = String(text || "").trim().slice(0, 5000);
   if (!clean) {
     showToast("Say or type an update first 🎙️");
     return;
   }
 
-  const parsed = await MockAI.parseUtterance(clean);
+  utteranceInFlight = true;
+  let parsed;
+  try { parsed = await MockAI.parseUtterance(clean); }
+  finally { utteranceInFlight = false; }
   const created = [];
 
   if (parsed.tasks.length) {
@@ -997,294 +1067,348 @@ async function handleUtterance(text) {
   }
 
   renderAll();
+  // Clear the box if it still holds exactly what we processed, so a
+  // second tap on Create doesn't duplicate everything.
+  if (typeof document !== "undefined") {
+    const box = document.getElementById("utteranceInput");
+    if (box && box.value.trim() === clean) box.value = "";
+  }
   showToast(created.length ? `✨ Created: ${created.join(" · ")}` : "Nothing recognised — try a sample update");
   document.getElementById("widgetGrid").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-/* Voice: Web Speech API, tap-to-start / tap-to-stop ONLY.
-   No auto-stop timeout: recording continues until Jay taps stop.
-   iOS Safari ends recognition sessions on its own (silence/session
-   limits, continuous=false) — when that happens and the user hasn't
-   tapped stop, we seamlessly start a fresh session and keep
-   appending to the same transcript, so it feels continuous.
-   Permission/service errors stop the restart loop with a fallback. */
+/* Voice capture — reliability-first for iPhone.
+   Reality check (iOS): webkitSpeechRecognition only works reliably in a
+   Safari tab with Dictation/Siri enabled + mic permission. In an
+   installed (standalone) PWA and in in-app WKWebViews it commonly
+   exists but yields no results or service-not-allowed; auto-restarts
+   outside a user gesture can also be silently refused. So:
+   - Diagnostics are always visible (env, audio/speech started,
+     sessions, results, last error in plain language). No silent fail.
+   - Manual stop only. No auto-stop timeout (Jay explicitly rejected).
+   - If SR yields nothing repeatedly, we fall back to a real
+     MediaRecorder audio note (playback/download, Whisper adapter stub)
+     and prompt iOS keyboard dictation into the text box — the most
+     reliable transcription path inside an installed PWA.
+   - Transcripts are deduped and never discarded on restart/stop. */
+function detectVoiceEnv() {
+  const ua = navigator.userAgent || "";
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+  const inApp = /FBAN|FBAV|Instagram|Line\/|Twitter|MicroMessenger|; wv\)/.test(ua) || (isIOS && !/Safari\//.test(ua) && !standalone);
+  return { isIOS, standalone, inApp, ua };
+}
+
 function setupVoice() {
   const micBtn = document.getElementById("micBtn");
   const micIcon = micBtn.querySelector(".mic-icon");
   const status = document.getElementById("voiceStatus");
+  const diagEl = document.getElementById("voiceDiag");
+  const fallbackEl = document.getElementById("voiceFallback");
+  const audioBtn = document.getElementById("audioNoteBtn");
+  const dictateBtn = document.getElementById("dictateBtn");
+  const audioBox = document.getElementById("audioNoteBox");
   const input = document.getElementById("utteranceInput");
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const isIOS =
-    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const env = detectVoiceEnv();
+  const srLikelyBroken = env.isIOS && (env.standalone || env.inApp);
+  const canRecordAudio = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
 
-  if (!SpeechRecognition) {
-    status.textContent =
-      "Voice recognition isn't available in this browser — type your update instead (Safari/Chrome support voice where permitted).";
-    micBtn.addEventListener("click", () => {
-      showToast("Voice not supported here — text works great ⌨️");
-      input.focus();
-    });
-    return;
+  const diag = { env: env.standalone ? "installed app" : env.inApp ? "in-app browser" : env.isIOS ? "Safari tab" : "browser",
+    sr: !!SpeechRecognition, permission: "unknown", audioStarted: false, speechHeard: false,
+    sessions: 0, results: 0, lastError: "none" };
+  function renderDiag() {
+    if (!diagEl) return;
+    diagEl.textContent =
+      `Voice check · ${diag.env} · speech-to-text ${diag.sr ? "present" : "missing"}` +
+      ` · mic permission: ${diag.permission}` +
+      ` · mic audio: ${diag.audioStarted ? "started ✓" : "not started"}` +
+      ` · speech heard: ${diag.speechHeard ? "yes ✓" : "not yet"}` +
+      ` · sessions: ${diag.sessions} · results: ${diag.results} · last error: ${diag.lastError}`;
   }
+  if (navigator.permissions && navigator.permissions.query) {
+    navigator.permissions.query({ name: "microphone" }).then((p) => {
+      diag.permission = p.state; renderDiag();
+      p.onchange = () => { diag.permission = p.state; renderDiag(); };
+    }).catch(() => { diag.permission = "unknown (iOS doesn't report it)"; renderDiag(); });
+  }
+  renderDiag();
 
-  const STOP_FALLBACK_MS = 1200; // if onend never fires after stop()
-  const RESTART_DELAY_MS = 250; // gap between iOS sessions
-  const MAX_FAST_FAILURES = 5; // restart-loop guard (instant failures only)
+  function showFallback(reason) {
+    if (fallbackEl) fallbackEl.hidden = false;
+    if (reason) status.textContent = reason;
+  }
+  if (dictateBtn) dictateBtn.addEventListener("click", () => {
+    input.focus();
+    status.textContent = "⌨️ Tap the 🎤 mic key on your iPhone keyboard and speak — dictation types straight into the box. Then tap Create widgets.";
+    showToast("Tap the mic key on your keyboard 🎤");
+  });
 
-  let recognition = null; // current session's object (replaced on restart)
-  let listening = false; // user intent: recording until manual stop
-  let stopping = false;
-  let session = null; // survives restarts: {base, finalText, interimText, done, processed, fastFailures}
-  let startedAt = 0; // elapsed timer runs across restarts
-  let recStartedAt = 0;
-  let tickTimer = null;
-  let restartTimer = null;
-  let stopFallbackTimer = null;
+  /* ---- MediaRecorder audio-note fallback (real recording) ---- */
+  let mediaRecorder = null, mediaStream = null, audioChunks = [], audioStartedAt = 0, audioTick = null;
+  function setAudioUI(on) {
+    if (audioBtn) audioBtn.textContent = on ? "⏹️ Stop audio note" : "🎙️ Record audio note instead";
+    micBtn.classList.toggle("listening", on);
+    micBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    if (micIcon) micIcon.textContent = on ? "⏹️" : "🎙️";
+  }
+  async function startAudioNote() {
+    if (mediaRecorder) { stopAudioNote(); return; }
+    if (!canRecordAudio) {
+      showFallback("🎙️ Audio recording isn't available here either — use keyboard dictation: tap the box, then the 🎤 key on your keyboard.");
+      input.focus(); return;
+    }
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      diag.permission = "denied"; diag.lastError = "mic permission denied"; renderDiag();
+      showFallback("🎙️ Mic permission denied. Allow microphone access in Settings → Safari, or use keyboard dictation into the box.");
+      return;
+    }
+    diag.permission = "granted"; diag.audioStarted = true; renderDiag();
+    const mime = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg"]
+      .find((m) => window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m));
+    mediaRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
+    audioChunks = [];
+    mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size) audioChunks.push(e.data); };
+    mediaRecorder.onstop = async () => {
+      clearInterval(audioTick);
+      mediaStream && mediaStream.getTracks().forEach((t) => t.stop());
+      const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || "audio/mp4" });
+      mediaRecorder = null; setAudioUI(false);
+      const url = URL.createObjectURL(blob);
+      const ext = (blob.type.includes("webm") ? "webm" : blob.type.includes("ogg") ? "ogg" : "m4a");
+      if (audioBox) {
+        audioBox.hidden = false;
+        audioBox.innerHTML = "";
+        const label = document.createElement("p");
+        label.className = "status";
+        label.textContent = `🎧 Audio note saved (${Math.max(1, Math.round(blob.size / 1024))} KB) — play it back, download it, or dictate/type the text above. Auto-transcription needs the Whisper backend (adapter stub ready). Audio is kept only on this screen, not uploaded.`;
+        const player = document.createElement("audio");
+        player.controls = true; player.src = url; player.className = "audio-player";
+        const dl = document.createElement("a");
+        dl.href = url; dl.download = "daily-life-os-voice-note." + ext; dl.textContent = "⬇️ Download audio note"; dl.className = "ghost-btn";
+        audioBox.append(label, player, dl);
+      }
+      const res = await MockAI.transcribeAudio(blob).catch(() => null);
+      if (res && res.text) { input.value = appendTranscript(input.value, res.text); handleUtterance(input.value); }
+      status.textContent = "🎧 Audio note ready below. For text now: tap the box and use the 🎤 keyboard mic.";
+    };
+    mediaRecorder.start(1000);
+    audioStartedAt = Date.now(); setAudioUI(true); showFallback();
+    const tick = () => {
+      const s = Math.floor((Date.now() - audioStartedAt) / 1000);
+      status.textContent = `🔴 Recording audio note… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} — tap Stop when done (no auto-stop)`;
+    };
+    tick(); audioTick = setInterval(tick, 500);
+  }
+  function stopAudioNote() { try { mediaRecorder && mediaRecorder.state !== "inactive" && mediaRecorder.stop(); } catch (e) {} }
+  if (audioBtn) audioBtn.addEventListener("click", () => { stopSR(false); startAudioNote(); });
 
-  const elapsed = () => {
-    const secs = Math.floor((Date.now() - startedAt) / 1000);
-    return Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0");
-  };
+  /* ---- SpeechRecognition path ---- */
+  let recognition = null, listening = false, stopping = false, session = null;
+  let startedAt = 0, recStartedAt = 0, tickTimer = null, restartTimer = null, stopFallbackTimer = null, watchdog = null;
+  let langTriedFallback = false;
+  const elapsed = () => { const s = Math.floor((Date.now() - startedAt) / 1000); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 
   function renderStatus() {
     if (!listening || !session) return;
     const heard = (session.finalText + " " + session.interimText).trim();
-    status.textContent =
-      "🔴 Listening… " + elapsed() + " — tap the mic to stop" +
-      (heard ? " · “" + heard + "”" : "");
+    status.textContent = "🔴 Listening… " + elapsed() + " — tap the mic to stop" +
+      (diag.speechHeard ? "" : " · waiting to hear speech…") + (heard ? " · “" + heard + "”" : "");
   }
-
   function syncInput() {
     if (!session) return;
-    input.value = [session.base, session.finalText.trim(), session.interimText.trim()]
-      .filter(Boolean)
-      .join(" ");
+    input.value = [session.base, session.finalText.trim(), session.interimText.trim()].filter(Boolean).join(" ");
   }
-
   function setListeningUI(on) {
-    micBtn.classList.toggle("listening", on);
-    micBtn.classList.remove("stopping");
-    micBtn.disabled = false; // never leave it disabled/stuck
+    micBtn.classList.toggle("listening", on); micBtn.classList.remove("stopping");
+    micBtn.disabled = false;
     micBtn.setAttribute("aria-pressed", on ? "true" : "false");
     micBtn.setAttribute("aria-label", on ? "Stop voice capture" : "Start voice capture");
     if (micIcon) micIcon.textContent = on ? "⏹️" : "🎙️";
   }
-
   function clearTimers() {
-    [tickTimer, restartTimer, stopFallbackTimer].forEach((t) => t && clearTimeout(t));
-    tickTimer = restartTimer = stopFallbackTimer = null;
+    [tickTimer, restartTimer, stopFallbackTimer, watchdog].forEach((t) => t && clearTimeout(t) && clearInterval(t));
+    tickTimer = restartTimer = stopFallbackTimer = watchdog = null;
   }
-
-  /* Single exit path: manual stop, fatal error, page hide. Idempotent.
-     Recognition ending on its own does NOT come here — it restarts. */
   function finishSession(message, opts) {
     opts = opts || {};
     if (!session || session.done) return;
     session.done = true;
-    // Preserve any interim words not yet finalised.
     if (session.interimText.trim()) {
-      session.finalText = (session.finalText + " " + session.interimText).trim();
-      session.interimText = "";
-      syncInput();
+      session.finalText = appendTranscript(session.finalText, session.interimText);
+      session.interimText = ""; syncInput();
     }
-    const heard = session.finalText.trim();
-    const fullText = input.value.trim();
-    clearTimers();
-    listening = false;
-    stopping = false;
-    recognition = null;
+    const heard = session.finalText.trim(), fullText = input.value.trim();
+    clearTimers(); listening = false; stopping = false; recognition = null;
     setListeningUI(false);
     if (message) status.textContent = message;
     if (opts.focusInput) input.focus();
     if (!opts.skipProcess && heard && fullText && !session.processed) {
-      session.processed = true;
-      handleUtterance(fullText);
+      session.processed = true; handleUtterance(fullText);
     }
-    session = null;
+    session = null; renderDiag();
   }
-
-  function scheduleRestart() {
-    if (!listening || stopping || !session || session.done) return;
-    clearTimeout(restartTimer);
-    restartTimer = setTimeout(() => {
-      restartTimer = null;
-      if (listening && !stopping && session && !session.done) startRecognition();
-    }, RESTART_DELAY_MS);
+  function stopSR(process) {
+    if (!listening) return;
+    stopping = true; clearTimeout(restartTimer);
+    try { recognition && recognition.stop(); } catch (e) { try { recognition && recognition.abort(); } catch (e2) {} }
+    finishSession(process ? "Got it — widgets created. Tap the mic to add more." : undefined, { skipProcess: !process });
   }
-
-  /* iOS ended the session by itself: commit interim, restart, keep going. */
+  /* SR is yielding nothing: switch to audio note (recording continues,
+     manual stop still applies) + keyboard dictation prompt. */
+  function fallbackFromSR(reason) {
+    diag.lastError = reason; renderDiag();
+    const hadText = session && (session.finalText.trim() || session.interimText.trim());
+    finishSession(undefined, { skipProcess: !hadText });
+    showFallback("⚠️ Speech-to-text isn't hearing you here (" + reason + "). Switching to an audio note so your voice is still captured — or tap the box and use the 🎤 keyboard mic for instant text.");
+    startAudioNote();
+  }
   function handleSessionEnd(rec) {
-    if (rec !== recognition) return; // stale object
+    if (rec !== recognition) return;
     recognition = null;
     if (!session || session.done) return;
     if (session.interimText.trim()) {
-      session.finalText = (session.finalText + " " + session.interimText).trim();
-      session.interimText = "";
-      syncInput();
+      session.finalText = appendTranscript(session.finalText, session.interimText);
+      session.interimText = ""; syncInput();
     }
-    if (stopping) {
-      finishSession("Got it — widgets created. Tap the mic to add more.");
+    if (stopping) { finishSession("Got it — widgets created. Tap the mic to add more."); return; }
+    if (!listening) return;
+    const ranMs = Date.now() - recStartedAt;
+    if (!session.gotResult) session.emptySessions += 1; else session.emptySessions = 0;
+    session.gotResult = false;
+    if (ranMs < 800) session.fastFailures += 1; else session.fastFailures = 0;
+    renderDiag();
+    // Repeated empty sessions = SR not actually capturing on this device.
+    // Don't restart-loop forever eating the user's speech.
+    if (session.emptySessions >= 3 || session.fastFailures > 5) {
+      fallbackFromSR("no speech captured after " + session.emptySessions + " tries");
       return;
     }
-    if (!listening) return;
-    // Restart-loop guard: only instant, result-less failures count.
-    // Normal silence/session ends (seconds long) restart forever,
-    // until Jay taps stop — no auto-stop timeout.
-    const ranMs = Date.now() - recStartedAt;
-    if (ranMs < 800) {
-      session.fastFailures += 1;
-      if (session.fastFailures > MAX_FAST_FAILURES) {
-        finishSession(
-          "🎙️ Voice keeps failing to start here — type your update below instead.",
-          { focusInput: true }
-        );
-        return;
-      }
-    } else {
-      session.fastFailures = 0;
-    }
-    renderStatus();
-    scheduleRestart();
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      if (listening && !stopping && session && !session.done) startRecognition();
+    }, 400);
   }
-
   function startRecognition() {
     if (!session || session.done) return;
-    // Fresh object every (re)start — a reused one wedges on iOS Safari.
     const rec = new SpeechRecognition();
-    recognition = rec;
-    rec.lang = "en-IN";
+    recognition = rec; diag.sessions += 1; renderDiag();
+    rec.lang = langTriedFallback ? "en-US" : "en-IN";
     rec.interimResults = true;
-    rec.continuous = !isIOS; // iOS: single-utterance; we restart manually
+    rec.continuous = true; // let iOS keep one session; we handle its end
     rec.maxAlternatives = 1;
-
-    rec.onspeechstart = () => {
-      if (session) session.fastFailures = 0;
-    };
-
+    rec.onstart = () => { diag.lastError = diag.lastError; renderDiag(); };
+    rec.onaudiostart = () => { diag.audioStarted = true; diag.permission = "granted"; renderDiag(); };
+    rec.onsoundstart = () => { diag.speechHeard = true; renderDiag(); };
+    rec.onspeechstart = () => { diag.speechHeard = true; if (session) session.fastFailures = 0; renderDiag(); renderStatus(); };
     rec.onresult = (event) => {
       if (rec !== recognition || !session || session.done) return;
-      session.fastFailures = 0;
+      session.fastFailures = 0; session.gotResult = true; diag.speechHeard = true;
       let interim = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i];
-        if (result.isFinal) {
-          session.finalText = (session.finalText + " " + result[0].transcript).trim();
-        } else {
-          interim += result[0].transcript;
-        }
+        const r = event.results[i];
+        if (r.isFinal) { session.finalText = appendTranscript(session.finalText, r[0].transcript); diag.results += 1; }
+        else interim += r[0].transcript;
       }
-      session.interimText = interim;
-      syncInput(); // live interim results, appended across restarts
-      renderStatus();
+      session.interimText = interim; syncInput(); renderStatus(); renderDiag();
     };
-
-    rec.onnomatch = () => {
-      // Not fatal: onend follows and we restart, still listening.
-      renderStatus();
-    };
-
+    rec.onnomatch = () => { diag.lastError = "heard sound, no match"; renderDiag(); };
     rec.onerror = (event) => {
       if (rec !== recognition || !session || session.done) return;
       const err = event.error || "unknown";
-      if (err === "aborted" && stopping) return; // our own stop
-      // Fatal: never restart-loop on permission/service problems.
-      const fatal = {
-        "not-allowed": "🎙️ Mic permission denied — allow microphone access, or just type your update below.",
-        "service-not-allowed": "🎙️ Voice service isn't allowed here — type your update below instead.",
-        "audio-capture": "🎙️ No microphone found — type your update below instead.",
-      }[err];
-      if (fatal) {
-        finishSession(fatal, { focusInput: true });
+      const plain = {
+        "not-allowed": "mic permission denied", "service-not-allowed": "speech service blocked in this browser/app",
+        "audio-capture": "no microphone available", "network": "speech service needs internet",
+        "no-speech": "no speech detected", "aborted": "recognition aborted",
+        "language-not-supported": "language en-IN not supported",
+      }[err] || err;
+      diag.lastError = plain; renderDiag();
+      if (err === "aborted" && stopping) return;
+      if (err === "language-not-supported" && !langTriedFallback) {
+        langTriedFallback = true; session.emptySessions = 0;
+        try { rec.abort(); } catch (e) {}
+        restartTimer = setTimeout(() => listening && startRecognition(), 400);
         return;
       }
-      // Recoverable (no-speech, network, aborted, …): onend normally
-      // follows and restarts. If it doesn't, restart ourselves.
+      if (["not-allowed", "service-not-allowed", "audio-capture"].includes(err)) {
+        if (err === "not-allowed") diag.permission = "denied";
+        fallbackFromSR(plain);
+        return;
+      }
       clearTimeout(restartTimer);
-      restartTimer = setTimeout(() => {
-        restartTimer = null;
-        if (rec === recognition) handleSessionEnd(rec);
-      }, 800);
+      restartTimer = setTimeout(() => { restartTimer = null; if (rec === recognition) handleSessionEnd(rec); }, 800);
     };
-
     rec.onend = () => handleSessionEnd(rec);
-
-    try {
-      recStartedAt = Date.now();
-      rec.start();
-    } catch (err) {
-      // InvalidStateError etc.: treat like an instant session end.
-      handleSessionEnd(rec);
-    }
+    try { recStartedAt = Date.now(); rec.start(); }
+    catch (e) { diag.lastError = "start refused (" + (e.name || "error") + ")"; renderDiag(); handleSessionEnd(rec); }
   }
-
   function startListening() {
-    if (listening || stopping) return; // guard double-start
-    session = {
-      base: input.value.trim(),
-      finalText: "",
-      interimText: "",
-      done: false,
-      processed: false,
-      fastFailures: 0,
-    };
-    listening = true;
-    startedAt = Date.now();
-    setListeningUI(true);
-    renderStatus();
+    if (mediaRecorder) { stopAudioNote(); return; }
+    if (listening || stopping) return;
+    if (!SpeechRecognition || srLikelyBroken) {
+      // Known-broken environment: don't pretend. Keyboard dictation for
+      // text + real audio recording as backup.
+      showFallback(env.standalone
+        ? "📱 In the installed app, iPhone blocks web speech-to-text. Reliable path: tap the box, then the 🎤 mic on your keyboard and speak. Or record an audio note below."
+        : "📱 Speech-to-text is blocked in this in-app browser. Open this page in Safari, or tap the box and use the 🎤 keyboard mic. Audio note recording also works below.");
+      input.focus();
+      return;
+    }
+    diag.audioStarted = false; diag.speechHeard = false; diag.results = 0; diag.lastError = "none";
+    session = { base: input.value.trim(), finalText: "", interimText: "", done: false, processed: false, fastFailures: 0, emptySessions: 0, gotResult: false };
+    listening = true; startedAt = Date.now();
+    setListeningUI(true); renderStatus(); renderDiag();
     tickTimer = setInterval(renderStatus, 500);
+    // Watchdog: mic never actually started capturing -> visible fallback.
+    // (Not an auto-stop of a working recording: only fires if no audio
+    // and no speech/results at all, i.e. nothing is being captured.)
+    watchdog = setTimeout(() => {
+      if (listening && session && !diag.audioStarted && !diag.speechHeard && diag.results === 0) {
+        fallbackFromSR("microphone never started capturing");
+      }
+    }, 8000);
     startRecognition();
   }
-
   function stopListening() {
+    if (mediaRecorder) { stopAudioNote(); return; }
     if (!listening) return;
     if (stopping) {
-      // Second tap while stopping: force-abort and reset now.
-      try { recognition && recognition.abort(); } catch (e) { /* already dead */ }
-      finishSession("Stopped — your words are in the box above.");
-      return;
+      try { recognition && recognition.abort(); } catch (e) {}
+      finishSession("Stopped — your words are in the box above."); return;
     }
-    stopping = true;
-    clearTimeout(restartTimer); // manual stop cancels any pending restart
-    restartTimer = null;
-    micBtn.classList.add("stopping");
-    status.textContent = "Stopping…";
-    if (!recognition) {
-      // Between iOS sessions: nothing to stop, finish immediately.
-      finishSession("Got it — widgets created. Tap the mic to add more.");
-      return;
+    stopping = true; clearTimeout(restartTimer); restartTimer = null;
+    micBtn.classList.add("stopping"); status.textContent = "Stopping…";
+    if (!recognition) { finishSession("Got it — widgets created. Tap the mic to add more."); return; }
+    try { recognition.stop(); }
+    catch (e) {
+      try { recognition.abort(); } catch (e2) {}
+      finishSession("Stopped — your words are in the box above."); return;
     }
-    try {
-      recognition.stop(); // lets final results flush, then onend
-    } catch (e) {
-      try { recognition.abort(); } catch (e2) { /* ignore */ }
-      finishSession("Stopped — your words are in the box above.");
-      return;
-    }
-    // iOS sometimes never fires onend after stop(): don't wedge.
     stopFallbackTimer = setTimeout(() => {
-      try { recognition && recognition.abort(); } catch (e) { /* ignore */ }
+      try { recognition && recognition.abort(); } catch (e) {}
       finishSession("Stopped — your words are in the box above.");
-    }, STOP_FALLBACK_MS);
+    }, 1200);
   }
-
-  // Cleanup if the page goes away mid-recording (no restart after).
   function cleanupOnHide() {
+    if (mediaRecorder) { stopAudioNote(); return; }
     if (!listening) return;
-    stopping = true;
-    clearTimeout(restartTimer);
-    try { recognition && recognition.abort(); } catch (e) { /* ignore */ }
+    stopping = true; clearTimeout(restartTimer);
+    try { recognition && recognition.abort(); } catch (e) {}
     finishSession("Voice stopped — your words are in the box above.", { skipProcess: true });
   }
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") cleanupOnHide();
-  });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") cleanupOnHide(); });
   window.addEventListener("pagehide", cleanupOnHide);
+  micBtn.addEventListener("click", () => { if (listening || mediaRecorder) stopListening(); else startListening(); });
 
-  micBtn.addEventListener("click", () => {
-    if (listening) stopListening(); // tap again = the only stop
-    else startListening();
-  });
+  if (!SpeechRecognition) {
+    status.textContent = "Speech-to-text isn't available in this browser. Tap the box and use your keyboard's 🎤 mic, or record an audio note.";
+    showFallback();
+  } else if (srLikelyBroken) {
+    status.textContent = "📱 Installed-app mode: iPhone blocks web speech-to-text here. Tap the mic for the reliable options (keyboard dictation / audio note).";
+    showFallback();
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1297,7 +1421,7 @@ function registerServiceWorker() {
   if (window.location.protocol !== "https:" && !isLocal) return;
   window.addEventListener("load", () => {
     // Relative path: scope resolves to /daily-life-os/ on GitHub Pages.
-    navigator.serviceWorker.register("sw.js").catch(() => {
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch(() => {
       /* offline support is a bonus; never break the app for it */
     });
   });
@@ -1353,10 +1477,17 @@ function setupInstallHint() {
 /* Photo snapshots (demo analysis)                                     */
 /* ------------------------------------------------------------------ */
 
+function validImage(file) {
+  if (file.type && !file.type.startsWith("image/")) { showToast("That's not an image file 📸"); return false; }
+  if (file.size > 15 * 1024 * 1024) { showToast("Image too large (max 15 MB) — try a screenshot instead"); return false; }
+  return true;
+}
 function setupSnapshots() {
   document.getElementById("foodInput").addEventListener("change", async (event) => {
     const file = event.target.files[0];
+    event.target.value = "";
     if (!file) return;
+    if (!validImage(file)) return;
     const previewUrl = URL.createObjectURL(file);
     const result = await MockAI.analyzeFood(file);
     state.foodLog.unshift(result);
@@ -1373,26 +1504,26 @@ function setupSnapshots() {
       <ul>${result.notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>
     `, previewUrl);
     showToast("🍽️ Meal logged (demo estimate)");
-    event.target.value = "";
   });
 
   document.getElementById("fridgeInput").addEventListener("change", async (event) => {
     const file = event.target.files[0];
+    event.target.value = "";
     if (!file) return;
+    if (!validImage(file)) return;
     const previewUrl = URL.createObjectURL(file);
     const result = await MockAI.extractReceiptImage(file);
     startReview(result.items, result.source || "Screenshot / bill photo", {
       demo: result.demo, notes: result.notes, previewUrl,
     });
     showToast("🧾 Screenshot received — review extracted items before adding to stock");
-    event.target.value = "";
   });
 }
 
 function prependPhotoCard(innerHtml, previewUrl) {
   const card = document.createElement("article");
   card.className = "photo-card glass";
-  card.innerHTML = `<img src="${previewUrl}" alt="Uploaded snapshot preview" />` + innerHtml;
+  card.innerHTML = `<img src="${escapeHtml(previewUrl)}" alt="Uploaded snapshot preview" />` + innerHtml;
   els.photoResults.prepend(card);
   card.scrollIntoView({ behavior: "smooth", block: "center" });
 }
@@ -1463,7 +1594,8 @@ if (typeof document !== "undefined") {
   });
 
   document.getElementById("resetBtn").addEventListener("click", () => {
-    localStorage.removeItem(STORAGE_KEY);
+    if (!window.confirm("Reset demo data? Your tasks, stock and logs on this device will be replaced with samples.")) return;
+    try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
     state = seedState();
     els.photoResults.innerHTML = "";
     pendingReview = null;
@@ -1481,5 +1613,5 @@ if (typeof document !== "undefined") {
 
 /* Node export for parser tests (ignored in browser) */
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { parseReceiptText, parseStockPhrase, parseUtteranceLocally, makeStockItem, inferCategory, SAMPLE_RECEIPT };
+  module.exports = { parseReceiptText, parseStockPhrase, parseUtteranceLocally, makeStockItem, inferCategory, SAMPLE_RECEIPT, appendTranscript, escapeHtml, sanitizeState };
 }

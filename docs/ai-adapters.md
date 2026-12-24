@@ -135,3 +135,22 @@ const RealAI = {
 
 Swap `MockAI` for `RealAI` in `app.js` — rendering, widgets and persistence
 stay exactly the same.
+
+## 4. Audio transcription (voice-note fallback)
+
+`POST /api/transcribe` (multipart audio: m4a/webm/ogg from MediaRecorder) →
+Whisper (or equivalent) →
+
+```json
+{ "text": "Paid 450 for cab, buy eggs and milk, finish packing", "language": "en", "duration_s": 12.4 }
+```
+
+Why this exists: iOS Safari's `webkitSpeechRecognition` is unreliable in
+installed PWAs and in-app webviews (no results / `service-not-allowed`),
+and auto-restarts outside a user gesture can be silently refused. The
+client therefore (a) shows live voice diagnostics, (b) falls back to a
+real MediaRecorder audio note, and (c) prompts iOS keyboard dictation
+into the text box. With this endpoint wired into
+`MockAI.transcribeAudio(blob)`, audio notes transcribe automatically and
+feed the same parse-utterance flow. Until then the demo stub returns no
+text — it never invents a transcript.
