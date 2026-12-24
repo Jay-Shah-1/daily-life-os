@@ -106,10 +106,34 @@ Watch a new tasklist widget appear in the widget grid. Tick tasks off to fill th
 
 > ⚠️ Never commit real API keys. When you add a real LLM/vision backend, keep keys server-side (see `docs/ai-adapters.md`).
 
+## 📱 Install on your phone (PWA)
+
+Daily Life OS is a Progressive Web App — no App Store / Play Store needed.
+Open the live site on your phone, then:
+
+- **iPhone (Safari):** tap **Share** → **Add to Home Screen** → **Add**.
+  It opens full-screen from your home screen like a native app.
+- **Android (Chrome):** tap the **Install app** button in the banner, or
+  menu **⋮** → **Install app / Add to Home screen**.
+
+Notes:
+
+- **Your data lives on that device/browser** (`localStorage`) — stock, tasks
+  and logs on your phone are separate from your laptop. There is **no sync
+  yet**; a backend is on the roadmap.
+- The app shell is cached by a service worker, so it opens offline after
+  the first visit. Updates are picked up automatically (network-first).
+- **Voice on iOS Safari can be limited/flaky** (permission and
+  single-utterance quirks). Tap the mic to start and tap again to stop —
+  there is no auto-stop; if iOS ends a session by itself, the app restarts
+  it and keeps appending until you tap stop. If voice misbehaves,
+  text input and camera/photo upload are the reliable primary paths.
+
 ## 🗺️ Roadmap
 
 - [x] Static dashboard prototype with dynamic tasklist widgets
-- [x] Voice capture (Web Speech API) + text fallback
+- [x] Voice capture (Web Speech API, tap-to-stop) + text fallback
+- [x] Installable PWA (manifest, icons, offline service worker)
 - [x] Food snapshot demo card
 - [x] Fridge Brain stock: receipt-text parser, review queue, inventory dashboard, expiry/low-stock, auto shopping
 - [ ] Real OCR/vision adapter for screenshot/bill photos (contract in `docs/ai-adapters.md`)
@@ -134,6 +158,9 @@ daily-life-os/
 ├── index.html          # dashboard
 ├── styles.css          # glassmorphism theme + widget animations
 ├── app.js              # parser, widgets, persistence, mock AI adapters
+├── manifest.webmanifest # PWA manifest (installable on iOS/Android)
+├── sw.js               # service worker: offline shell, network-first updates
+├── icons/              # app icon (SVG)
 ├── docs/
 │   ├── architecture.md
 │   └── ai-adapters.md  # LLM/vision JSON contracts

@@ -2,7 +2,14 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#070812" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Life OS" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/icon.svg" />
   <title>Daily Life OS — Capture. Sort. Done.</title>
   <meta name="description" content="Voice and photo capture turned into tasks, expenses, shopping, nutrition and fridge inventory widgets." />
   <link rel="stylesheet" href="styles.css" />
@@ -28,13 +35,24 @@
   </header>
 
   <main class="layout">
+    <!-- Install hint: hidden when running standalone / dismissed (see app.js) -->
+    <section id="installHint" class="install-hint glass" hidden>
+      <div class="install-hint-text">
+        <strong>📱 Install on your phone</strong>
+        <p id="installHintSteps">On iPhone: open this page in <strong>Safari</strong>, tap <strong>Share</strong> <span aria-hidden="true">⎋</span>, then <strong>“Add to Home Screen”</strong>. It opens full-screen like an app — no App Store needed.</p>
+      </div>
+      <div class="install-hint-actions">
+        <button id="installBtn" class="primary-btn" type="button" hidden>Install app</button>
+        <button id="installDismiss" class="ghost-btn" type="button" aria-label="Dismiss install hint">✕</button>
+      </div>
+    </section>
     <!-- Capture panel -->
     <section class="panel glass capture-panel">
       <h2>🎙️ Life Capture Pin</h2>
       <p class="hint">Speak or type one messy update. Tasks become a fancy widget; expenses, shopping, reminders and health notes are sorted automatically.</p>
 
       <div class="capture-row">
-        <button id="micBtn" class="mic-btn" type="button" aria-label="Start voice capture">
+        <button id="micBtn" class="mic-btn" type="button" aria-label="Start voice capture" aria-pressed="false">
           <span class="mic-ring"></span>
           <span class="mic-icon">🎙️</span>
         </button>

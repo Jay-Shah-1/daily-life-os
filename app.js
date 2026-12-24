@@ -1001,58 +1001,353 @@ async function handleUtterance(text) {
   document.getElementById("widgetGrid").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-/* Voice: Web Speech API with graceful fallback */
+/* Voice: Web Speech API, tap-to-start / tap-to-stop ONLY.
+   No auto-stop timeout: recording continues until Jay taps stop.
+   iOS Safari ends recognition sessions on its own (silence/session
+   limits, continuous=false) — when that happens and the user hasn't
+   tapped stop, we seamlessly start a fresh session and keep
+   appending to the same transcript, so it feels continuous.
+   Permission/service errors stop the restart loop with a fallback. */
 function setupVoice() {
   const micBtn = document.getElementById("micBtn");
+  const micIcon = micBtn.querySelector(".mic-icon");
   const status = document.getElementById("voiceStatus");
   const input = document.getElementById("utteranceInput");
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const isIOS =
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
   if (!SpeechRecognition) {
-    status.textContent = "Voice recognition isn't available in this browser — type your update instead (Chrome/Edge support voice).";
-    micBtn.addEventListener("click", () => showToast("Voice not supported here — text works great ⌨️"));
+    status.textContent =
+      "Voice recognition isn't available in this browser — type your update instead (Safari/Chrome support voice where permitted).";
+    micBtn.addEventListener("click", () => {
+      showToast("Voice not supported here — text works great ⌨️");
+      input.focus();
+    });
     return;
   }
 
-  const recognition = new SpeechRecognition();
-  recognition.lang = "en-IN";
-  recognition.interimResults = true;
-  recognition.continuous = false;
-  let listening = false;
+  const STOP_FALLBACK_MS = 1200; // if onend never fires after stop()
+  const RESTART_DELAY_MS = 250; // gap between iOS sessions
+  const MAX_FAST_FAILURES = 5; // restart-loop guard (instant failures only)
 
-  recognition.onresult = (event) => {
-    let transcript = "";
-    for (const result of event.results) transcript += result[0].transcript;
-    input.value = transcript;
-    status.textContent = "Listening… “" + transcript + "”";
-  };
-  recognition.onend = () => {
-    listening = false;
-    micBtn.classList.remove("listening");
-    status.textContent = "Got it — tap “Create widgets” or press the mic again.";
-    if (input.value.trim()) handleUtterance(input.value);
-  };
-  recognition.onerror = (event) => {
-    listening = false;
-    micBtn.classList.remove("listening");
-    status.textContent = "Voice error (" + event.error + ") — type your update instead.";
+  let recognition = null; // current session's object (replaced on restart)
+  let listening = false; // user intent: recording until manual stop
+  let stopping = false;
+  let session = null; // survives restarts: {base, finalText, interimText, done, processed, fastFailures}
+  let startedAt = 0; // elapsed timer runs across restarts
+  let recStartedAt = 0;
+  let tickTimer = null;
+  let restartTimer = null;
+  let stopFallbackTimer = null;
+
+  const elapsed = () => {
+    const secs = Math.floor((Date.now() - startedAt) / 1000);
+    return Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0");
   };
 
-  micBtn.addEventListener("click", () => {
-    if (listening) {
-      recognition.stop();
+  function renderStatus() {
+    if (!listening || !session) return;
+    const heard = (session.finalText + " " + session.interimText).trim();
+    status.textContent =
+      "🔴 Listening… " + elapsed() + " — tap the mic to stop" +
+      (heard ? " · “" + heard + "”" : "");
+  }
+
+  function syncInput() {
+    if (!session) return;
+    input.value = [session.base, session.finalText.trim(), session.interimText.trim()]
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  function setListeningUI(on) {
+    micBtn.classList.toggle("listening", on);
+    micBtn.classList.remove("stopping");
+    micBtn.disabled = false; // never leave it disabled/stuck
+    micBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    micBtn.setAttribute("aria-label", on ? "Stop voice capture" : "Start voice capture");
+    if (micIcon) micIcon.textContent = on ? "⏹️" : "🎙️";
+  }
+
+  function clearTimers() {
+    [tickTimer, restartTimer, stopFallbackTimer].forEach((t) => t && clearTimeout(t));
+    tickTimer = restartTimer = stopFallbackTimer = null;
+  }
+
+  /* Single exit path: manual stop, fatal error, page hide. Idempotent.
+     Recognition ending on its own does NOT come here — it restarts. */
+  function finishSession(message, opts) {
+    opts = opts || {};
+    if (!session || session.done) return;
+    session.done = true;
+    // Preserve any interim words not yet finalised.
+    if (session.interimText.trim()) {
+      session.finalText = (session.finalText + " " + session.interimText).trim();
+      session.interimText = "";
+      syncInput();
+    }
+    const heard = session.finalText.trim();
+    const fullText = input.value.trim();
+    clearTimers();
+    listening = false;
+    stopping = false;
+    recognition = null;
+    setListeningUI(false);
+    if (message) status.textContent = message;
+    if (opts.focusInput) input.focus();
+    if (!opts.skipProcess && heard && fullText && !session.processed) {
+      session.processed = true;
+      handleUtterance(fullText);
+    }
+    session = null;
+  }
+
+  function scheduleRestart() {
+    if (!listening || stopping || !session || session.done) return;
+    clearTimeout(restartTimer);
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      if (listening && !stopping && session && !session.done) startRecognition();
+    }, RESTART_DELAY_MS);
+  }
+
+  /* iOS ended the session by itself: commit interim, restart, keep going. */
+  function handleSessionEnd(rec) {
+    if (rec !== recognition) return; // stale object
+    recognition = null;
+    if (!session || session.done) return;
+    if (session.interimText.trim()) {
+      session.finalText = (session.finalText + " " + session.interimText).trim();
+      session.interimText = "";
+      syncInput();
+    }
+    if (stopping) {
+      finishSession("Got it — widgets created. Tap the mic to add more.");
+      return;
+    }
+    if (!listening) return;
+    // Restart-loop guard: only instant, result-less failures count.
+    // Normal silence/session ends (seconds long) restart forever,
+    // until Jay taps stop — no auto-stop timeout.
+    const ranMs = Date.now() - recStartedAt;
+    if (ranMs < 800) {
+      session.fastFailures += 1;
+      if (session.fastFailures > MAX_FAST_FAILURES) {
+        finishSession(
+          "🎙️ Voice keeps failing to start here — type your update below instead.",
+          { focusInput: true }
+        );
+        return;
+      }
+    } else {
+      session.fastFailures = 0;
+    }
+    renderStatus();
+    scheduleRestart();
+  }
+
+  function startRecognition() {
+    if (!session || session.done) return;
+    // Fresh object every (re)start — a reused one wedges on iOS Safari.
+    const rec = new SpeechRecognition();
+    recognition = rec;
+    rec.lang = "en-IN";
+    rec.interimResults = true;
+    rec.continuous = !isIOS; // iOS: single-utterance; we restart manually
+    rec.maxAlternatives = 1;
+
+    rec.onspeechstart = () => {
+      if (session) session.fastFailures = 0;
+    };
+
+    rec.onresult = (event) => {
+      if (rec !== recognition || !session || session.done) return;
+      session.fastFailures = 0;
+      let interim = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const result = event.results[i];
+        if (result.isFinal) {
+          session.finalText = (session.finalText + " " + result[0].transcript).trim();
+        } else {
+          interim += result[0].transcript;
+        }
+      }
+      session.interimText = interim;
+      syncInput(); // live interim results, appended across restarts
+      renderStatus();
+    };
+
+    rec.onnomatch = () => {
+      // Not fatal: onend follows and we restart, still listening.
+      renderStatus();
+    };
+
+    rec.onerror = (event) => {
+      if (rec !== recognition || !session || session.done) return;
+      const err = event.error || "unknown";
+      if (err === "aborted" && stopping) return; // our own stop
+      // Fatal: never restart-loop on permission/service problems.
+      const fatal = {
+        "not-allowed": "🎙️ Mic permission denied — allow microphone access, or just type your update below.",
+        "service-not-allowed": "🎙️ Voice service isn't allowed here — type your update below instead.",
+        "audio-capture": "🎙️ No microphone found — type your update below instead.",
+      }[err];
+      if (fatal) {
+        finishSession(fatal, { focusInput: true });
+        return;
+      }
+      // Recoverable (no-speech, network, aborted, …): onend normally
+      // follows and restarts. If it doesn't, restart ourselves.
+      clearTimeout(restartTimer);
+      restartTimer = setTimeout(() => {
+        restartTimer = null;
+        if (rec === recognition) handleSessionEnd(rec);
+      }, 800);
+    };
+
+    rec.onend = () => handleSessionEnd(rec);
+
+    try {
+      recStartedAt = Date.now();
+      rec.start();
+    } catch (err) {
+      // InvalidStateError etc.: treat like an instant session end.
+      handleSessionEnd(rec);
+    }
+  }
+
+  function startListening() {
+    if (listening || stopping) return; // guard double-start
+    session = {
+      base: input.value.trim(),
+      finalText: "",
+      interimText: "",
+      done: false,
+      processed: false,
+      fastFailures: 0,
+    };
+    listening = true;
+    startedAt = Date.now();
+    setListeningUI(true);
+    renderStatus();
+    tickTimer = setInterval(renderStatus, 500);
+    startRecognition();
+  }
+
+  function stopListening() {
+    if (!listening) return;
+    if (stopping) {
+      // Second tap while stopping: force-abort and reset now.
+      try { recognition && recognition.abort(); } catch (e) { /* already dead */ }
+      finishSession("Stopped — your words are in the box above.");
+      return;
+    }
+    stopping = true;
+    clearTimeout(restartTimer); // manual stop cancels any pending restart
+    restartTimer = null;
+    micBtn.classList.add("stopping");
+    status.textContent = "Stopping…";
+    if (!recognition) {
+      // Between iOS sessions: nothing to stop, finish immediately.
+      finishSession("Got it — widgets created. Tap the mic to add more.");
       return;
     }
     try {
-      recognition.start();
-      listening = true;
-      micBtn.classList.add("listening");
-      status.textContent = "Listening… speak your update 🎙️";
-    } catch (err) {
-      status.textContent = "Could not start voice capture — type your update instead.";
+      recognition.stop(); // lets final results flush, then onend
+    } catch (e) {
+      try { recognition.abort(); } catch (e2) { /* ignore */ }
+      finishSession("Stopped — your words are in the box above.");
+      return;
     }
+    // iOS sometimes never fires onend after stop(): don't wedge.
+    stopFallbackTimer = setTimeout(() => {
+      try { recognition && recognition.abort(); } catch (e) { /* ignore */ }
+      finishSession("Stopped — your words are in the box above.");
+    }, STOP_FALLBACK_MS);
+  }
+
+  // Cleanup if the page goes away mid-recording (no restart after).
+  function cleanupOnHide() {
+    if (!listening) return;
+    stopping = true;
+    clearTimeout(restartTimer);
+    try { recognition && recognition.abort(); } catch (e) { /* ignore */ }
+    finishSession("Voice stopped — your words are in the box above.", { skipProcess: true });
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") cleanupOnHide();
+  });
+  window.addEventListener("pagehide", cleanupOnHide);
+
+  micBtn.addEventListener("click", () => {
+    if (listening) stopListening(); // tap again = the only stop
+    else startListening();
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* PWA: service worker + install hint                                  */
+/* ------------------------------------------------------------------ */
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  const isLocal = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+  if (window.location.protocol !== "https:" && !isLocal) return;
+  window.addEventListener("load", () => {
+    // Relative path: scope resolves to /daily-life-os/ on GitHub Pages.
+    navigator.serviceWorker.register("sw.js").catch(() => {
+      /* offline support is a bonus; never break the app for it */
+    });
+  });
+}
+
+function isStandalone() {
+  return (
+    window.matchMedia("(display-mode: standalone)").matches ||
+    window.navigator.standalone === true // iOS Safari home-screen app
+  );
+}
+
+function setupInstallHint() {
+  const hint = document.getElementById("installHint");
+  if (!hint) return;
+  const DISMISS_KEY = "daily-life-os-install-hint-dismissed";
+  let dismissed = false;
+  try { dismissed = localStorage.getItem(DISMISS_KEY) === "1"; } catch (e) { /* private mode */ }
+  if (isStandalone() || dismissed) {
+    hint.hidden = true;
+    return;
+  }
+  hint.hidden = false;
+
+  document.getElementById("installDismiss").addEventListener("click", () => {
+    hint.hidden = true;
+    try { localStorage.setItem(DISMISS_KEY, "1"); } catch (e) { /* ignore */ }
+  });
+
+  // Android/Chrome: offer the real install prompt when available.
+  let deferredPrompt = null;
+  const installBtn = document.getElementById("installBtn");
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    deferredPrompt = event;
+    installBtn.hidden = false;
+    document.getElementById("installHintSteps").textContent =
+      "Add Daily Life OS to your home screen — it opens full-screen like an app and works offline.";
+  });
+  installBtn.addEventListener("click", async () => {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    await deferredPrompt.userChoice.catch(() => null);
+    deferredPrompt = null;
+    installBtn.hidden = true;
+    hint.hidden = true;
+  });
+  window.addEventListener("appinstalled", () => { hint.hidden = true; });
+}
+
 
 /* ------------------------------------------------------------------ */
 /* Photo snapshots (demo analysis)                                     */
@@ -1177,6 +1472,8 @@ if (typeof document !== "undefined") {
   });
 
   setupVoice();
+  registerServiceWorker();
+  setupInstallHint();
   setupSnapshots();
   setupFridgeBrain();
   renderAll();
