@@ -23,7 +23,12 @@ Response (JSON schema):
   "expenses":  [{ "label": "Cab", "amount": 450, "currency": "INR" }],
   "shopping":  [{ "item": "Eggs", "done": false }],
   "reminders": [{ "text": "Call Mom", "due": "Tomorrow" }],
-  "health":    [{ "text": "Headache since morning", "at": "2026-12-25T01:41:00+05:30" }]
+  "health":    [{ "text": "Headache since morning", "at": "2026-12-25T01:41:00+05:30" }],
+  "stockUpdates": [
+    { "action": "finish",  "name": "Milk",     "quantity": 0, "unit": null },
+    { "action": "consume", "name": "Eggs",     "quantity": 2, "unit": "pc" },
+    { "action": "add",     "name": "Tomatoes", "quantity": 1, "unit": "kg" }
+  ]
 }
 ```
 
@@ -50,18 +55,66 @@ Rules for the LLM prompt:
 }
 ```
 
-## 3. Fridge snapshot
+## 3. Receipt / screenshot extraction (Fridge Brain)
 
-`POST /api/fridge` (multipart image) →
+`POST /api/receipt` (multipart image: Blinkit/Zepto/BigBasket/DMart screenshot,
+paper bill, or fridge/pantry photo) → items for the **review-before-add queue**.
+The client never adds extracted items to stock without user confirmation.
 
 ```json
 {
-  "items": [{ "name": "Milk", "qty": "1 pack", "expires_in_days": 1 }],
-  "cook_first": ["Leftover dal + rice"],
-  "shopping": ["Curd", "Onions"],
-  "notes": ["Expiry is an estimate from visible dates/freshness."]
+  "source": "Blinkit screenshot",
+  "demo": false,
+  "items": [
+    {
+      "name": "Amul Taaza Toned Milk",
+      "category": "Dairy",
+      "location": "Dairy",
+      "quantity": 1000,
+      "unit": "ml",
+      "expiryDate": "2026-12-27",
+      "addedDate": "2026-12-25",
+      "source": "receipt-photo",
+      "lowStockThreshold": 250,
+      "notes": ""
+    },
+    {
+      "name": "Tomato",
+      "category": "Vegetables",
+      "location": "Vegetables",
+      "quantity": 500,
+      "unit": "g",
+      "expiryDate": "2026-12-30",
+      "addedDate": "2026-12-25",
+      "source": "receipt-photo",
+      "lowStockThreshold": 250,
+      "notes": ""
+    }
+  ],
+  "notes": ["Prices, totals, GST and delivery charges are not stock items."]
 }
 ```
+
+Contract rules:
+
+- `category`/`location` ∈ `Fridge | Vegetables | Fruits | Pantry/Groceries | Freezer | Dairy | Spices | Household`.
+- `unit` ∈ `pc | pack | kg | g | L | ml | bunch` (convert `dozen` → 12 `pc`;
+  `500 ml x 2` → `quantity: 1000, unit: "ml"`).
+- Exclude totals, subtotals, GST/taxes, delivery/handling/platform fees,
+  discounts and payment lines. Prices may be returned separately for an
+  expense module, but are ignored for stock.
+- Estimate `expiryDate` from item type when no date is visible
+  (milk ~2d, vegetables/fruit ~5d, eggs ~14d, pantry ~180d); the user can
+  edit it in the review queue.
+- On confirm, the client merges duplicates (same normalised name + unit
+  adds quantity, keeps the sooner expiry).
+
+### Pasted bill text (already real, local)
+
+Pasting receipt **text** needs no backend: `parseReceiptText()` in `app.js`
+parses Indian grocery bill lines locally (quantities, multipliers, noise
+filtering) and feeds the same review queue. A backend OCR step only needs
+to turn a screenshot into text, or return the JSON above directly.
 
 ## Client wiring (sketch)
 
@@ -76,7 +129,7 @@ const RealAI = {
     if (!res.ok) throw new Error("parse failed");
     return res.json();
   },
-  // analyzeFood / analyzeFridge: FormData with the image file
+  // analyzeFood / extractReceiptImage: FormData with the image file
 };
 ```
 

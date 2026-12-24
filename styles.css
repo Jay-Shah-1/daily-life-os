@@ -236,3 +236,72 @@ textarea:focus { border-color: var(--violet); box-shadow: 0 0 0 3px rgba(139,92,
   .snapshot-row, .streams-grid { grid-template-columns: 1fr; }
   .topbar { flex-direction: column; align-items: flex-start; }
 }
+
+/* ---------- Fridge Brain stock ---------- */
+.summary-grid { grid-template-columns: repeat(6, 1fr); }
+.fridge-panel .section-head { align-items: flex-start; }
+.stock-stats { display: flex; gap: 8px; flex-wrap: wrap; }
+.warn-pill { color: #fcd34d; }
+.fridge-tools { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; margin-bottom: 16px; }
+.receipt-box, .add-stock-form {
+  display: grid; gap: 10px; align-content: start; padding: 16px;
+  border-radius: 18px; background: rgba(0,0,0,0.22); border: 1px solid rgba(255,255,255,0.09);
+}
+.receipt-box small { color: var(--muted); font-weight: 400; }
+.upload-btn { display: inline-flex; align-items: center; cursor: pointer; }
+.add-stock-form input, .add-stock-form select,
+.stock-controls input, .stock-controls select,
+.review-row input, .review-row select {
+  padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border);
+  background: rgba(0,0,0,0.3); color: var(--text); font: inherit; min-width: 0;
+}
+.add-stock-form select option, .stock-controls select option, .review-row select option { color: #111; }
+.form-row { display: grid; grid-template-columns: 80px 1fr 1.4fr; gap: 8px; }
+.expiry-label { display: grid; gap: 6px; color: var(--muted); font-size: 0.85rem; }
+.review-box {
+  padding: 16px; margin-bottom: 16px; border-radius: 18px;
+  border: 1.5px solid rgba(251,191,36,0.45); background: rgba(251,191,36,0.06);
+  animation: widgetIn 0.45s ease both;
+}
+.review-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.review-preview { width: 100%; max-height: 240px; object-fit: contain; border-radius: 14px; margin-top: 12px; background: rgba(0,0,0,0.3); }
+.review-rows { display: grid; gap: 8px; margin-top: 12px; }
+.review-row { display: grid; grid-template-columns: 2fr 90px 90px 1.3fr 150px 34px; gap: 8px; align-items: center; }
+.stock-controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+.stock-controls input[type="search"] { flex: 1; min-width: 200px; }
+.stock-group { margin-bottom: 18px; }
+.stock-group h3 { margin: 0 0 10px; }
+.group-count { color: var(--muted); font-size: 0.85rem; }
+.stock-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px; }
+.stock-item {
+  display: flex; justify-content: space-between; gap: 12px; align-items: center;
+  padding: 12px 14px; border-radius: 16px; background: rgba(0,0,0,0.22);
+  border: 1px solid rgba(255,255,255,0.08); animation: widgetIn 0.4s ease both;
+}
+.stock-item.finished { opacity: 0.55; }
+.stock-main { display: grid; gap: 3px; min-width: 0; }
+.stock-meta { color: var(--muted); font-size: 0.78rem; display: block; }
+.stock-badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.badge { font-size: 0.68rem; font-weight: 800; padding: 3px 8px; border-radius: 999px; }
+.badge-expired { background: rgba(239,68,68,0.25); color: #fca5a5; }
+.badge-soon { background: rgba(251,191,36,0.22); color: #fcd34d; }
+.badge-ok { background: rgba(52,211,153,0.16); color: #6ee7b7; }
+.stock-controls-row { display: flex; align-items: center; gap: 7px; flex: 0 0 auto; }
+.qty-btn {
+  width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--border);
+  background: var(--panel-strong); color: var(--text); font-size: 17px; cursor: pointer; line-height: 1;
+}
+.qty-btn:hover { background: rgba(34,211,238,0.25); }
+.stock-qty { font-weight: 800; white-space: nowrap; min-width: 58px; text-align: center; }
+.mini-btn { padding: 6px 10px; font-size: 0.8rem; }
+@media (max-width: 900px) {
+  .summary-grid { grid-template-columns: repeat(3, 1fr); }
+  .fridge-tools { grid-template-columns: 1fr; }
+  .review-row { grid-template-columns: 1fr 80px 80px 34px; }
+  .review-row select[data-rf="category"], .review-row input[data-rf="expiryDate"] { grid-column: span 2; }
+}
+@media (max-width: 620px) {
+  .summary-grid { grid-template-columns: repeat(2, 1fr); }
+  .stock-item { flex-direction: column; align-items: stretch; }
+  .stock-controls-row { justify-content: flex-end; }
+}

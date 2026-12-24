@@ -8,7 +8,7 @@ Daily Life OS is a capture-first personal dashboard built around three inputs:
    - *“Paid ₹450 for cab, remind me to call Mom tomorrow, buy eggs and milk, headache since morning, finish packing, book cab, charge headphones”*
    - When the update contains a **tasklist**, the dashboard dynamically creates a fancy animated **tasklist widget** for it.
 2. **🍽️ Food Snapshot** — snap a meal → estimated calories, protein, carbs and fat.
-3. **🧊 Fridge Brain** — snap fridge/pantry → inventory, expiry warnings, “cook this first” ideas and a shopping list.
+3. **🧊 Fridge Brain** — upload a screenshot, bill or receipt (or paste bill text) → review extracted items → it keeps a live **stock** of groceries, vegetables, dairy, pantry and more, with expiry/low-stock warnings and an auto shopping list.
 
 This repo currently ships a **working static web prototype** (no build step, GitHub Pages ready) plus an ESP32-S3 pin firmware plan. The “AI” in the prototype is a clearly-labelled local mock/parser with adapter stubs, so you can plug in a real LLM/vision API without changing the UI.
 
@@ -23,7 +23,15 @@ This repo currently ships a **working static web prototype** (no build step, Git
   - ⏰ Reminders
   - ❤️ Health notes
 - Food snapshot upload with image preview + demo nutrition estimate card
-- Fridge snapshot upload with image preview + demo inventory/expiry/shopping card
+- **Fridge Brain stock system**
+  - Paste Blinkit/Zepto/BigBasket/DMart-style bill text → real local parser extracts items, quantities (`500 g`, `1 kg`, `12 pc`, `500 ml x 2`), filters totals/GST/delivery, ignores prices
+  - Upload a screenshot/bill/fridge photo → preview + labelled demo extraction (OCR/vision adapter stub)
+  - **Review-before-add queue**: edit name/qty/unit/category/expiry, remove rows, confirm merges duplicates, cancel discards
+  - Stock dashboard grouped by Fridge / Vegetables / Fruits / Pantry-Groceries / Freezer / Dairy / Spices / Household, with search + category filter
+  - Quantity `+`/`−` consume controls, mark finished, expiry badges (expired / today / ≤2 days), low-stock badges
+  - Auto shopping list generated from low + finished items; manual add-item form; sample receipt button
+  - Voice/text pin stock updates: *“finished milk”*, *“used 2 eggs”*, *“bought 1kg tomatoes”*
+  - Inventory persisted in `localStorage` (migrates older saved state; seeded Indian stock on first run/reset)
 - State persisted in `localStorage`
 - Sample data seeded on first load so it looks alive immediately
 
@@ -79,6 +87,8 @@ headache since morning, finish packing, book airport cab, charge headphones
 
 Watch a new tasklist widget appear in the widget grid. Tick tasks off to fill the progress ring — complete the list for confetti. 🎉
 
+**Fridge Brain demo:** scroll to 🧊 Fridge Brain → **“Try a sample receipt”** → review the extracted groceries/vegetables (edit anything) → **Confirm — add to stock**. Then use `−` to consume, mark items finished, and hit **“Auto shopping list”**. Or type `finished milk, used 2 eggs, bought 1kg tomatoes` into the pin and watch stock update.
+
 ## 🌐 Deploy to GitHub Pages
 
 1. Create a new GitHub repository, e.g. `daily-life-os`.
@@ -100,9 +110,11 @@ Watch a new tasklist widget appear in the widget grid. Tick tasks off to fill th
 
 - [x] Static dashboard prototype with dynamic tasklist widgets
 - [x] Voice capture (Web Speech API) + text fallback
-- [x] Food & fridge snapshot demo cards
+- [x] Food snapshot demo card
+- [x] Fridge Brain stock: receipt-text parser, review queue, inventory dashboard, expiry/low-stock, auto shopping
+- [ ] Real OCR/vision adapter for screenshot/bill photos (contract in `docs/ai-adapters.md`)
 - [ ] Real LLM parser adapter (utterance → JSON)
-- [ ] Real vision adapter (food/fridge → JSON)
+- [ ] Real vision adapter (food photo → JSON)
 - [ ] ESP32-S3 pin firmware: push-to-talk, BLE/Wi-Fi audio streaming
 - [ ] Mobile app (Expo/React Native) with widgets + notifications
 - [ ] Receipt Brain, Wardrobe Mirror, Packing Camera modules

@@ -39,22 +39,31 @@ const MockAI = {
     };
   },
 
-  /** TODO(real-ai): send the image to a vision model; see docs/ai-adapters.md. */
-  async analyzeFridge(/* file */) {
+  /**
+   * TODO(real-ai): POST the screenshot/bill/fridge photo to your backend
+   * OCR/vision endpoint (docs/ai-adapters.md#receipt--screenshot-extraction).
+   * It must return review items in the inventory shape below; the client
+   * always shows them for editing before they enter stock.
+   */
+  async extractReceiptImage(/* file */) {
     await delay(650);
     return {
       demo: true,
+      source: "Screenshot / bill photo (demo extraction)",
       items: [
-        { name: "Milk", qty: "1 pack", expires_in_days: 1 },
-        { name: "Eggs", qty: "6 left", expires_in_days: 5 },
-        { name: "Paneer", qty: "200 g", expires_in_days: 2 },
-        { name: "Tomatoes", qty: "4", expires_in_days: 3 },
-        { name: "Leftover dal", qty: "1 bowl", expires_in_days: 1 },
+        makeStockItem({ name: "Amul Taaza Milk", quantity: 1000, unit: "ml", category: "Dairy", source: "receipt-photo-demo" }),
+        makeStockItem({ name: "Tomato", quantity: 500, unit: "g", category: "Vegetables", source: "receipt-photo-demo" }),
+        makeStockItem({ name: "Onion", quantity: 1, unit: "kg", category: "Vegetables", source: "receipt-photo-demo" }),
+        makeStockItem({ name: "Eggs", quantity: 12, unit: "pc", category: "Dairy", source: "receipt-photo-demo" }),
+        makeStockItem({ name: "Paneer", quantity: 200, unit: "g", category: "Dairy", source: "receipt-photo-demo" }),
       ],
-      cook_first: ["Leftover dal + rice", "Paneer bhurji before paneer expires"],
-      shopping: ["Curd", "Onions", "Coffee"],
-      notes: ["Demo inventory — connect a vision model for real analysis."],
+      notes: ["Demo extraction — connect OCR/vision for real screenshot reading. Edit anything wrong, then confirm."],
     };
+  },
+
+  /** Back-compat alias: fridge photos now go through the same review queue. */
+  async analyzeFridge(file) {
+    return this.extractReceiptImage(file);
   },
 };
 
@@ -96,7 +105,7 @@ function detectPriority(text) {
  * Returns the same shape a real LLM adapter must return.
  */
 function parseUtteranceLocally(rawText) {
-  const result = { tasks: [], expenses: [], shopping: [], reminders: [], health: [] };
+  const result = { tasks: [], expenses: [], shopping: [], reminders: [], health: [], stockUpdates: [] };
   const clauses = rawText
     .split(/[,;\n]| and then | then /i)
     .map((c) => c.trim().replace(/\.$/, ""))
@@ -104,6 +113,15 @@ function parseUtteranceLocally(rawText) {
 
   for (const clause of clauses) {
     const lower = clause.toLowerCase();
+
+    // Stock: "finished milk", "used 2 eggs", "bought 1kg tomatoes"
+    const stock = parseStockPhrase(clause);
+    if (stock && stock.name && !/^(packing|work|homework|the|it|this)$/i.test(stock.name)
+        && !HEALTH_WORDS.some((w) => stock.name.toLowerCase().includes(w))) {
+      result.stockUpdates.push(stock);
+      // "bought 1kg tomatoes for ₹60" also logs an expense below.
+      if (!/(?:₹|rs\.?|rupees?)\s*[\d,]+/i.test(clause)) continue;
+    }
 
     // Expense: "paid ₹450 for cab", "spent 300 on lunch", "450 rupees taxi"
     const money = clause.match(/(?:₹|rs\.?|rupees?)\s*([\d,]+(?:\.\d+)?)|([\d,]+(?:\.\d+)?)\s*(?:₹|rs\.?|rupees?)/i);
@@ -171,6 +189,312 @@ function parseUtteranceLocally(rawText) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Fridge Brain — stock / inventory model                              */
+/* ------------------------------------------------------------------ */
+
+const STOCK_CATEGORIES = ["Fridge", "Vegetables", "Fruits", "Pantry/Groceries", "Freezer", "Dairy", "Spices", "Household"];
+const STOCK_UNITS = ["pc", "pack", "kg", "g", "L", "ml", "bunch", "dozen"];
+
+const CATEGORY_KEYWORDS = [
+  ["Vegetables", /\b(tomatoes?|onions?|potatoes?|aloo|bhindi|okra|brinjal|baingan|capsicum|carrot|beans|peas|cabbage|cauliflower|gobi|spinach|palak|coriander|dhania|mint|pudina|ginger|adrak|garlic|lehsun|chilli|mirchi|lemon|nimbu|cucumber|kheera|lauki|bottle gourd|pumpkin|kaddu|beetroot|radish|mooli|drumstick|curry leaves|vegetable|veggie|sabzi)\b/i],
+  ["Fruits", /\b(apples?|bananas?|kela|mango|aam|orange|santra|grapes|angoor|papaya|pineapple|watermelon|tarbooz|guava|amrood|pear|peach|plum|kiwi|pomegranate|anar|fruit)\b/i],
+  ["Dairy", /\b(milk|doodh|curd|dahi|yogurt|paneer|cheese|butter|makkhan|ghee|cream|malai|eggs?|anda|buttermilk|chaas|lassi)\b/i],
+  ["Spices", /\b(haldi|turmeric|masala|jeera|cumin|dhaniya powder|chilli powder|garam|sambar powder|rasam|hing|asafoetida|mustard seeds|rai|elaichi|cardamom|dalchini|cinnamon|laung|cloves|kali mirch|black pepper|salt|namak|sugar|cheeni)\b/i],
+  ["Freezer", /\b(frozen|ice cream|ice-cream|kulfi|french fries)\b/i],
+  ["Household", /\b(soap|shampoo|detergent|dishwash|toothpaste|tissue|toilet|cleaner|phenyl|garbage bag|foil|cling|battery|bulb)\b/i],
+  ["Pantry/Groceries", /\b(rice|chawal|atta|flour|maida|dal|lentil|chana|rajma|moong|toor|urad|besan|sooji|rava|poha|oats|pasta|noodles|maggi|bread|biscuit|cookie|tea|chai|coffee|oil|tel|honey|jam|peanut|almond|badam|cashew|kaju|raisin|kishmish|grocery|groceries)\b/i],
+  ["Fridge", /\b(leftover|cooked|sabzi bowl|dal bowl|chutney|pickle|achar|sauce|ketchup|mayonnaise|mayo)\b/i],
+];
+
+function inferCategory(name) {
+  for (const [category, pattern] of CATEGORY_KEYWORDS) {
+    if (pattern.test(name)) return category;
+  }
+  return "Pantry/Groceries";
+}
+
+function defaultExpiryDays(name, category) {
+  const n = name.toLowerCase();
+  if (/leftover|cooked/.test(n)) return 1;
+  if (/\bmilk\b|buttermilk|chaas/.test(n)) return 2;
+  if (/bread/.test(n)) return 4;
+  if (/paneer|curd|dahi|yogurt|cream|malai/.test(n)) return 4;
+  if (/egg/.test(n)) return 14;
+  if (/cheese|butter/.test(n)) return 30;
+  if (category === "Vegetables") return 5;
+  if (category === "Fruits") return 5;
+  if (category === "Dairy") return 5;
+  if (category === "Fridge") return 3;
+  if (category === "Freezer") return 90;
+  if (category === "Spices" || category === "Household") return 365;
+  return 180; // pantry / groceries
+}
+
+function datePlusDays(days) {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function defaultLowThreshold(unit) {
+  if (unit === "g" || unit === "ml") return 250;
+  if (unit === "kg" || unit === "L") return 1;
+  if (unit === "pc") return 2;
+  return 1;
+}
+
+function normalizeUnit(unit) {
+  const u = String(unit || "pc").toLowerCase().replace(/\./g, "");
+  if (["pc", "pcs", "piece", "pieces", "nos", "no", "count"].includes(u)) return "pc";
+  if (["pack", "packet", "packets", "pkt", "box", "bottle", "jar", "can", "tin"].includes(u)) return "pack";
+  if (["kg", "kgs", "kilogram", "kilograms"].includes(u)) return "kg";
+  if (["g", "gm", "gms", "gram", "grams"].includes(u)) return "g";
+  if (["l", "litre", "litres", "liter", "liters", "ltr"].includes(u)) return "L";
+  if (["ml", "millilitre", "millilitres", "milliliter", "milliliters"].includes(u)) return "ml";
+  if (["bunch", "bunches"].includes(u)) return "bunch";
+  if (u === "dozen") return "dozen";
+  return "pc";
+}
+
+/** Canonical inventory item. Every stock entry in state uses this shape. */
+function makeStockItem(input) {
+  const name = titleCase(String(input.name || "Item").trim());
+  const category = STOCK_CATEGORIES.includes(input.category) ? input.category : inferCategory(name);
+  let quantity = Number(input.quantity);
+  if (!Number.isFinite(quantity) || quantity < 0) quantity = 1;
+  let unit = normalizeUnit(input.unit);
+  if (unit === "dozen") { quantity *= 12; unit = "pc"; }
+  return {
+    id: input.id || uid(),
+    name,
+    category,
+    location: STOCK_CATEGORIES.includes(input.location) ? input.location : category,
+    quantity: Math.round(quantity * 1000) / 1000,
+    unit,
+    expiryDate: input.expiryDate || datePlusDays(defaultExpiryDays(name, category)),
+    addedDate: input.addedDate || new Date().toISOString().slice(0, 10),
+    source: input.source || "manual",
+    lowStockThreshold: Number.isFinite(Number(input.lowStockThreshold))
+      ? Number(input.lowStockThreshold) : defaultLowThreshold(unit),
+    notes: input.notes || "",
+  };
+}
+
+function normalizeItemName(name) {
+  return String(name).toLowerCase()
+    .replace(/[^a-z0-9 ]/g, " ")
+    .replace(/\b(fresh|desi|organic|premium|pack|packet)\b/g, " ")
+    .replace(/\btomatoes\b/g, "tomato").replace(/\bpotatoes\b/g, "potato")
+    .replace(/\beggs\b/g, "egg").replace(/\bonions\b/g, "onion")
+    .replace(/ies\b/g, "y").replace(/oes\b/g, "o").replace(/s\b/g, "")
+    .replace(/\s+/g, " ").trim();
+}
+
+function findStockItem(name, unit) {
+  const key = normalizeItemName(name);
+  return state.inventory.find((i) =>
+    normalizeItemName(i.name) === key && (!unit || i.unit === normalizeUnit(unit)));
+}
+
+/** Add to stock, merging duplicates (same normalised name + unit). */
+function addToStock(input) {
+  const item = makeStockItem(input);
+  const existing = findStockItem(item.name, item.unit);
+  if (existing) {
+    existing.quantity = Math.round((existing.quantity + item.quantity) * 1000) / 1000;
+    // Keep the sooner expiry — that's the batch to use first.
+    if (item.expiryDate && (!existing.expiryDate || item.expiryDate < existing.expiryDate)) {
+      existing.expiryDate = item.expiryDate;
+    }
+    existing.source = item.source;
+    return existing;
+  }
+  state.inventory.unshift(item);
+  return item;
+}
+
+function seedInventory() {
+  const seed = [
+    ["Amul Taaza Milk", 1000, "ml", "Dairy", 2],
+    ["Eggs", 10, "pc", "Dairy", 12],
+    ["Curd", 400, "g", "Dairy", 4],
+    ["Paneer", 200, "g", "Dairy", 3],
+    ["Tomato", 500, "g", "Vegetables", 3],
+    ["Onion", 1.5, "kg", "Vegetables", 10],
+    ["Potato", 1, "kg", "Vegetables", 12],
+    ["Coriander", 1, "bunch", "Vegetables", 2],
+    ["Banana", 6, "pc", "Fruits", 3],
+    ["Basmati Rice", 5, "kg", "Pantry/Groceries", 180],
+    ["Whole Wheat Atta", 5, "kg", "Pantry/Groceries", 90],
+    ["Toor Dal", 1, "kg", "Pantry/Groceries", 180],
+    ["Turmeric Powder", 100, "g", "Spices", 365],
+    ["Garam Masala", 100, "g", "Spices", 365],
+  ];
+  return seed.map(([name, quantity, unit, category, expiry]) =>
+    makeStockItem({ name, quantity, unit, category, expiryDate: datePlusDays(expiry), source: "seed" }));
+}
+
+/* ------------------------------------------------------------------ */
+/* Receipt / bill text parser (real, local)                            */
+/* Handles Blinkit / Zepto / BigBasket / DMart style lines.           */
+/* Prices are ignored for stock; totals/taxes/delivery are filtered.  */
+/* ------------------------------------------------------------------ */
+
+const RECEIPT_NOISE = /\b(grand total|sub ?total|total amount|amount payable|to pay|bill total|net amount|mrp total|delivery|handling|platform fee|convenience|packaging charge|small cart|tip|discount|savings?|you saved|coupon|offer applied|gst|cgst|sgst|igst|tax|round ?off|invoice|bill no|order id|order no|date|time|address|phone|mobile|thank you|payment|paid via|upi|cash|card|wallet|fssai|gstin|customer|store|blinkit|zepto|bigbasket|dmart|items? total|qty total|free delivery|delivery partner|arriving|delivered)\b/i;
+
+const SAMPLE_RECEIPT = [
+  "Blinkit Order Summary",
+  "Amul Taaza Toned Milk 500 ml x 2   ₹66",
+  "Farm Fresh Tomato Desi 500 g   ₹24",
+  "Onion 1 kg   ₹38",
+  "Potato 1kg x 1   ₹32",
+  "Eggs 12 pc   ₹84",
+  "Milky Mist Paneer 200 g   ₹95",
+  "Curd Cup 400 g   ₹35",
+  "Coriander Leaves 100 g   ₹12",
+  "Banana Robusta 6 pc   ₹42",
+  "Aashirvaad Whole Wheat Atta 5 kg   ₹245",
+  "Tata Sampann Toor Dal 1 kg   ₹165",
+  "Delivery charge   ₹25",
+  "Handling charge   ₹5",
+  "CGST   ₹12.40",
+  "Grand Total   ₹880",
+].join("\n");
+
+function parseReceiptText(text, source) {
+  const items = [];
+  for (const rawLine of String(text || "").split(/\n/)) {
+    let line = rawLine.trim().replace(/\s+/g, " ");
+    if (!line || line.length < 3) continue;
+    if (RECEIPT_NOISE.test(line) && !/\b(kg|g|ml|litre|pc|pcs|pack)\b/i.test(line.replace(RECEIPT_NOISE, ""))) continue;
+    if (/^(total|subtotal|delivery|gst|tax|discount|savings|amount|invoice|order)\b/i.test(line)) continue;
+
+    // Strip prices: ₹66, Rs. 66, 66.00 at end, (MRP ₹80), 20% OFF
+    line = line
+      .replace(/\(.*?\)/g, " ")
+      .replace(/\d+(\.\d+)?\s*%\s*off/gi, " ")
+      .replace(/(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?/gi, " ")
+      .replace(/\s+[\d,]+\.\d{2}\s*$/g, " ")
+      .replace(/\s+/g, " ").trim();
+    if (!line || RECEIPT_NOISE.test(line)) continue;
+
+    let quantity = 1;
+    let unit = "pc";
+    let name = line;
+
+    // Multiplier: "x 2", "×2", "2 x", "Qty: 2"
+    let multiplier = 1;
+    const multAfter = name.match(/\b[x×]\s*(\d+(?:\.\d+)?)\b/i);
+    const multBefore = name.match(/^(\d+(?:\.\d+)?)\s*[x×]\s+/i);
+    const qtyLabel = name.match(/\bqty[:\s]*(\d+(?:\.\d+)?)\b/i);
+    if (multAfter) { multiplier = parseFloat(multAfter[1]); name = name.replace(multAfter[0], " "); }
+    else if (multBefore) { multiplier = parseFloat(multBefore[1]); name = name.replace(multBefore[0], " "); }
+    else if (qtyLabel) { multiplier = parseFloat(qtyLabel[1]); name = name.replace(qtyLabel[0], " "); }
+
+    // Pack size / weight / volume / count anywhere in the line
+    const size = name.match(/(\d+(?:\.\d+)?)\s*(kg|kgs|g|gm|gms|grams?|ml|litres?|liters?|ltr|l|pcs?|pieces?|nos?|packets?|packs?|dozen|bunch(?:es)?)\b/i);
+    if (size) {
+      quantity = parseFloat(size[1]) * multiplier;
+      unit = normalizeUnit(size[2]);
+      name = name.replace(size[0], " ");
+    } else if (multiplier !== 1) {
+      quantity = multiplier;
+      unit = "pack";
+    } else {
+      // Leading count: "2 Amul Milk" / trailing count: "Eggs 12"
+      const leading = name.match(/^(\d+(?:\.\d+)?)\s+(?=[A-Za-z])/);
+      const trailing = name.match(/\s(\d+(?:\.\d+)?)\s*$/);
+      if (leading) { quantity = parseFloat(leading[1]); name = name.replace(leading[0], " "); }
+      else if (trailing) { quantity = parseFloat(trailing[1]); name = name.replace(trailing[0], " "); }
+    }
+
+    name = name
+      .replace(/\b(pack of|combo|value pack|family pack)\b/gi, " ")
+      .replace(/[-–—|:,]+$/g, "").replace(/^[-–—|:,]+/g, "")
+      .replace(/\s+/g, " ").trim();
+    if (!name || name.length < 2 || /^\d+$/.test(name)) continue;
+    if (RECEIPT_NOISE.test(name)) continue;
+
+    items.push(makeStockItem({
+      name, quantity, unit,
+      category: inferCategory(name),
+      source: source || "receipt-text",
+    }));
+  }
+  return items;
+}
+
+/**
+ * Stock phrases from a pin update:
+ * "finished milk" · "used 2 eggs" · "bought 1kg tomatoes" · "out of curd"
+ * Returns {action: "finish"|"consume"|"add", name, quantity, unit} or null.
+ */
+function parseStockPhrase(clause) {
+  const text = clause.trim();
+  let m = text.match(/^(?:finished|out of|no more|khatam)\s+(?:the\s+)?(.+)$/i);
+  if (m) return { action: "finish", name: cleanStockName(m[1]), quantity: 0, unit: null };
+
+  m = text.match(/^(?:used|consumed|ate|drank|finished)\s+(\d+(?:\.\d+)?)\s*(kg|g|gm|ml|litres?|l|pcs?|pieces?)?\s*(?:of\s+)?(.+)$/i);
+  if (m) return { action: "consume", name: cleanStockName(m[3]), quantity: parseFloat(m[1]), unit: m[2] ? normalizeUnit(m[2]) : "pc" };
+
+  m = text.match(/^(?:bought|got|purchased|added)\s+(?:(\d+(?:\.\d+)?)\s*(kg|g|gm|ml|litres?|l|pcs?|pieces?|packets?|packs?|dozen)\s+(?:of\s+)?)?(.+?)(?:\s+for\s+(?:₹|rs\.?)\s*[\d,]+)?$/i);
+  if (m && m[3] && !/^(a|an|the)\s+(cab|ticket|flight)/i.test(m[3])) {
+    return {
+      action: "add", name: cleanStockName(m[3]),
+      quantity: m[1] ? parseFloat(m[1]) : 1,
+      unit: m[2] ? normalizeUnit(m[2]) : "pc",
+    };
+  }
+  return null;
+}
+
+function cleanStockName(name) {
+  return titleCase(String(name).replace(/\b(today|yesterday|just now|please)\b/gi, "").replace(/\s+/g, " ").trim());
+}
+
+/** Apply one stock update to state. Returns a human summary or null. */
+function applyStockUpdate(update) {
+  if (!update || !update.name) return null;
+  if (update.action === "add") {
+    const item = addToStock({ name: update.name, quantity: update.quantity, unit: update.unit, source: "voice-pin" });
+    return `stocked ${item.name} (${formatQty(item)})`;
+  }
+  const existing = findStockItem(update.name, update.unit) || findStockItem(update.name);
+  if (!existing) {
+    if (update.action === "finish") {
+      addToStock({ name: update.name, quantity: 0, unit: update.unit || "pc", source: "voice-pin" });
+      return `${update.name} marked finished`;
+    }
+    return null;
+  }
+  if (update.action === "finish") existing.quantity = 0;
+  else existing.quantity = Math.max(0, Math.round((existing.quantity - update.quantity) * 1000) / 1000);
+  return `${existing.name} now ${formatQty(existing)}`;
+}
+
+function formatQty(item) {
+  const q = Number(item.quantity);
+  const pretty = Number.isInteger(q) ? q : parseFloat(q.toFixed(2));
+  return `${pretty} ${item.unit}`;
+}
+
+function expiryInfo(item) {
+  if (!item.expiryDate) return { days: null, label: "", cls: "" };
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const exp = new Date(item.expiryDate + "T00:00:00");
+  const days = Math.round((exp - today) / 86400000);
+  if (days < 0) return { days, label: `Expired ${-days}d ago`, cls: "badge-expired" };
+  if (days === 0) return { days, label: "Expires today", cls: "badge-expired" };
+  if (days <= 2) return { days, label: `Expires in ${days}d`, cls: "badge-soon" };
+  return { days, label: `Exp ${item.expiryDate}`, cls: "badge-ok" };
+}
+
+function isLowStock(item) {
+  return item.quantity > 0 && item.quantity <= item.lowStockThreshold;
+}
+
+
+/* ------------------------------------------------------------------ */
 /* State + persistence                                                 */
 /* ------------------------------------------------------------------ */
 
@@ -201,15 +525,31 @@ function seedState() {
     health: [{ text: "Headache since morning", at: new Date().toISOString() }],
     foodLog: [],
     fridgeCards: [],
+    inventory: seedInventory(),
   };
+}
+
+/** Migrate older saved state (pre-Fridge-Brain) without losing anything. */
+function migrateState(saved) {
+  const base = seedState();
+  const merged = { ...base, ...saved };
+  if (!Array.isArray(saved.inventory)) {
+    // First run of Fridge Brain on an existing dashboard: seed stock so
+    // the widget is alive; after that, inventory is fully user-owned.
+    merged.inventory = seedInventory();
+  } else {
+    merged.inventory = saved.inventory.map((i) => makeStockItem(i));
+  }
+  return merged;
 }
 
 let state = loadState();
 
 function loadState() {
   try {
+    if (typeof localStorage === "undefined") return seedState();
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) return JSON.parse(saved);
+    if (saved) return migrateState(JSON.parse(saved));
   } catch (err) {
     console.warn("Could not load saved state", err);
   }
@@ -218,7 +558,9 @@ function loadState() {
 
 function saveState() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
   } catch (err) {
     console.warn("Could not save state (photo previews are not persisted)", err);
   }
@@ -232,7 +574,7 @@ function uid() {
 /* Rendering                                                           */
 /* ------------------------------------------------------------------ */
 
-const els = {
+const els = typeof document === "undefined" ? {} : {
   grid: document.getElementById("widgetGrid"),
   expenses: document.getElementById("expenseList"),
   shopping: document.getElementById("shoppingList"),
@@ -240,6 +582,8 @@ const els = {
   health: document.getElementById("healthList"),
   photoResults: document.getElementById("photoResults"),
   toast: document.getElementById("toast"),
+  stockGroups: document.getElementById("stockGroups"),
+  reviewQueue: document.getElementById("reviewQueue"),
 };
 
 function escapeHtml(s) {
@@ -255,6 +599,8 @@ function formatINR(n) {
 function renderAll() {
   renderWidgets();
   renderStreams();
+  renderStock();
+  renderReview();
   renderStats();
   saveState();
 }
@@ -379,7 +725,223 @@ function renderStats() {
   document.getElementById("statShopping").textContent = toBuy;
   document.getElementById("statCalories").textContent = calories.toLocaleString("en-IN");
   document.getElementById("statProtein").textContent = protein + "g";
+  const inStock = state.inventory.filter((i) => i.quantity > 0).length;
+  document.getElementById("statStock").textContent = inStock;
+  document.getElementById("stockCountPill").textContent = `${inStock} in stock`;
+  const expiring = state.inventory.filter((i) => i.quantity > 0 && expiryInfo(i).days !== null && expiryInfo(i).days <= 2).length;
+  const low = state.inventory.filter(isLowStock).length;
+  document.getElementById("stockExpiryPill").textContent = `${expiring} expiring ≤2d`;
+  document.getElementById("stockLowPill").textContent = `${low} low`;
 }
+
+/* ------------------------------------------------------------------ */
+/* Fridge Brain UI: stock dashboard + review-before-add queue          */
+/* ------------------------------------------------------------------ */
+
+let pendingReview = null; // {source, demo, notes, previewUrl, items[]}
+let stockSearchTerm = "";
+let stockFilterCategory = "All";
+
+function consumeStep(item) {
+  if (item.unit === "g" || item.unit === "ml") return 100;
+  if (item.unit === "kg" || item.unit === "L") return 0.25;
+  return 1;
+}
+
+function renderStock() {
+  if (!els.stockGroups) return;
+  const term = stockSearchTerm.toLowerCase();
+  const visible = state.inventory.filter((i) =>
+    (stockFilterCategory === "All" || i.location === stockFilterCategory || i.category === stockFilterCategory) &&
+    (!term || i.name.toLowerCase().includes(term) || i.category.toLowerCase().includes(term)));
+
+  if (!visible.length) {
+    els.stockGroups.innerHTML = `<div class="empty-state">No stock matches. Paste a bill above, upload a screenshot, or add an item manually 🧊</div>`;
+    return;
+  }
+
+  const groups = {};
+  for (const item of visible) (groups[item.location] = groups[item.location] || []).push(item);
+  const order = STOCK_CATEGORIES.filter((c) => groups[c]);
+
+  els.stockGroups.innerHTML = order.map((location) => {
+    const items = groups[location].slice().sort((a, b) =>
+      (expiryInfo(a).days ?? 9999) - (expiryInfo(b).days ?? 9999) || a.name.localeCompare(b.name));
+    const rows = items.map((item) => {
+      const exp = expiryInfo(item);
+      const finished = item.quantity <= 0;
+      return `
+      <li class="stock-item ${finished ? "finished" : ""}">
+        <div class="stock-main">
+          <strong>${escapeHtml(item.name)}</strong>
+          <span class="stock-meta">${escapeHtml(item.category)} · ${escapeHtml(item.source)} · added ${escapeHtml(item.addedDate)}</span>
+          <span class="stock-badges">
+            ${finished ? `<span class="badge badge-expired">Finished</span>` : ""}
+            ${!finished && isLowStock(item) ? `<span class="badge badge-soon">Low stock</span>` : ""}
+            ${exp.label ? `<span class="badge ${exp.cls}">${escapeHtml(exp.label)}</span>` : ""}
+          </span>
+        </div>
+        <div class="stock-controls-row">
+          <button type="button" class="qty-btn" data-stock-dec="${item.id}" aria-label="Use some ${escapeHtml(item.name)}">−</button>
+          <span class="stock-qty">${escapeHtml(formatQty(item))}</span>
+          <button type="button" class="qty-btn" data-stock-inc="${item.id}" aria-label="Add more ${escapeHtml(item.name)}">+</button>
+          ${finished ? "" : `<button type="button" class="ghost-btn mini-btn" data-stock-finish="${item.id}">Finished</button>`}
+          <button type="button" class="widget-delete" data-stock-delete="${item.id}" aria-label="Remove ${escapeHtml(item.name)}">✕</button>
+        </div>
+      </li>`;
+    }).join("");
+    return `<div class="stock-group"><h3>${groupEmoji(location)} ${escapeHtml(location)} <span class="group-count">${items.length}</span></h3><ul class="stock-list">${rows}</ul></div>`;
+  }).join("");
+
+  const adjust = (id, delta) => {
+    const item = state.inventory.find((i) => i.id === id);
+    if (!item) return;
+    item.quantity = Math.max(0, Math.round((item.quantity + delta) * 1000) / 1000);
+    renderAll();
+    if (item.quantity === 0) showToast(`🧊 ${item.name} finished — added to auto shopping candidates`);
+  };
+  els.stockGroups.querySelectorAll("[data-stock-inc]").forEach((b) =>
+    b.addEventListener("click", () => { const i = state.inventory.find((x) => x.id === b.dataset.stockInc); adjust(b.dataset.stockInc, consumeStep(i)); }));
+  els.stockGroups.querySelectorAll("[data-stock-dec]").forEach((b) =>
+    b.addEventListener("click", () => { const i = state.inventory.find((x) => x.id === b.dataset.stockDec); adjust(b.dataset.stockDec, -consumeStep(i)); }));
+  els.stockGroups.querySelectorAll("[data-stock-finish]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const item = state.inventory.find((i) => i.id === b.dataset.stockFinish);
+      if (item) { item.quantity = 0; renderAll(); showToast(`🧊 ${item.name} marked finished`); }
+    }));
+  els.stockGroups.querySelectorAll("[data-stock-delete]").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.inventory = state.inventory.filter((i) => i.id !== b.dataset.stockDelete);
+      renderAll(); showToast("Removed from stock");
+    }));
+}
+
+function groupEmoji(location) {
+  return { Fridge: "🧊", Vegetables: "🥦", Fruits: "🍎", "Pantry/Groceries": "🛒", Freezer: "❄️", Dairy: "🥛", Spices: "🌶️", Household: "🧼" }[location] || "📦";
+}
+
+function renderReview() {
+  if (!els.reviewQueue) return;
+  if (!pendingReview) { els.reviewQueue.innerHTML = ""; return; }
+  const rows = pendingReview.items.map((item, idx) => `
+    <div class="review-row" data-review-row="${idx}">
+      <input type="text" value="${escapeHtml(item.name)}" data-rf="name" aria-label="Item name" />
+      <input type="number" min="0" step="any" value="${item.quantity}" data-rf="quantity" aria-label="Quantity" />
+      <select data-rf="unit" aria-label="Unit">${STOCK_UNITS.map((u) => `<option ${u === item.unit ? "selected" : ""}>${u}</option>`).join("")}</select>
+      <select data-rf="category" aria-label="Category">${STOCK_CATEGORIES.map((c) => `<option ${c === item.category ? "selected" : ""}>${c}</option>`).join("")}</select>
+      <input type="date" value="${item.expiryDate || ""}" data-rf="expiryDate" aria-label="Expiry date" />
+      <button type="button" class="widget-delete" data-review-remove="${idx}" aria-label="Remove row">✕</button>
+    </div>`).join("");
+  els.reviewQueue.innerHTML = `
+    <div class="review-box">
+      <div class="review-head">
+        <div>
+          <strong>🧾 Review before adding to stock</strong>
+          <span class="stock-meta">${escapeHtml(pendingReview.source)} · ${pendingReview.items.length} item(s)${pendingReview.demo ? " · demo extraction" : ""}</span>
+        </div>
+        ${pendingReview.demo ? `<span class="demo-badge">Demo extraction</span>` : ""}
+      </div>
+      ${pendingReview.previewUrl ? `<img class="review-preview" src="${pendingReview.previewUrl}" alt="Uploaded bill or screenshot preview" />` : ""}
+      ${pendingReview.notes && pendingReview.notes.length ? `<p class="status">${pendingReview.notes.map(escapeHtml).join(" ")}</p>` : ""}
+      <div class="review-rows">${rows || `<p class="status">No items extracted — paste clearer bill text or add manually.</p>`}</div>
+      <div class="capture-actions">
+        <button type="button" class="primary-btn" id="confirmReviewBtn">✅ Confirm — add to stock</button>
+        <button type="button" class="ghost-btn" id="cancelReviewBtn">Cancel</button>
+      </div>
+    </div>`;
+
+  els.reviewQueue.querySelectorAll("[data-review-remove]").forEach((b) =>
+    b.addEventListener("click", () => { readReviewInputs(); pendingReview.items.splice(Number(b.dataset.reviewRemove), 1); renderReview(); }));
+  const confirmBtn = document.getElementById("confirmReviewBtn");
+  if (confirmBtn) confirmBtn.addEventListener("click", confirmReview);
+  const cancelBtn = document.getElementById("cancelReviewBtn");
+  if (cancelBtn) cancelBtn.addEventListener("click", () => { pendingReview = null; renderReview(); showToast("Review discarded — stock unchanged"); });
+}
+
+function readReviewInputs() {
+  if (!pendingReview) return;
+  els.reviewQueue.querySelectorAll("[data-review-row]").forEach((row) => {
+    const item = pendingReview.items[Number(row.dataset.reviewRow)];
+    if (!item) return;
+    row.querySelectorAll("[data-rf]").forEach((input) => {
+      const field = input.dataset.rf;
+      item[field] = field === "quantity" ? Number(input.value) : input.value;
+    });
+    item.location = item.category;
+  });
+}
+
+function confirmReview() {
+  readReviewInputs();
+  const items = pendingReview.items.filter((i) => i.name && i.name.trim() && Number(i.quantity) > 0);
+  items.forEach((i) => addToStock({ ...i, source: pendingReview.demo ? "receipt-photo-demo" : "receipt-text" }));
+  const count = items.length;
+  pendingReview = null;
+  renderAll();
+  showToast(`🧊 ${count} item(s) added to stock (duplicates merged)`);
+  document.getElementById("fridgeBrain").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function startReview(items, source, opts) {
+  pendingReview = { items, source, demo: !!(opts && opts.demo), notes: (opts && opts.notes) || [], previewUrl: (opts && opts.previewUrl) || null };
+  renderReview();
+  if (els.reviewQueue) els.reviewQueue.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function autoShoppingFromStock() {
+  const needed = state.inventory.filter((i) => i.quantity <= 0 || isLowStock(i));
+  let added = 0;
+  for (const item of needed) {
+    if (!state.shopping.some((s) => !s.done && normalizeItemName(s.item) === normalizeItemName(item.name))) {
+      state.shopping.unshift({ item: item.name, done: false });
+      added++;
+    }
+  }
+  renderAll();
+  showToast(added ? `🛒 Added ${added} low/finished item(s) to shopping` : "🛒 Nothing low or finished right now");
+  return added;
+}
+
+function setupFridgeBrain() {
+  const categorySelect = document.getElementById("stockCategory");
+  categorySelect.innerHTML = STOCK_CATEGORIES.map((c) => `<option>${c}</option>`).join("");
+  const filter = document.getElementById("stockFilter");
+  filter.innerHTML = `<option value="All">All categories</option>` + STOCK_CATEGORIES.map((c) => `<option>${c}</option>`).join("");
+  filter.addEventListener("change", () => { stockFilterCategory = filter.value; renderStock(); });
+  document.getElementById("stockSearch").addEventListener("input", (e) => { stockSearchTerm = e.target.value; renderStock(); });
+  document.getElementById("autoShoppingBtn").addEventListener("click", autoShoppingFromStock);
+
+  document.getElementById("parseReceiptBtn").addEventListener("click", () => {
+    const text = document.getElementById("receiptText").value;
+    const items = parseReceiptText(text, "receipt-text");
+    if (!items.length) { showToast("No items found in that bill text — try the sample receipt"); return; }
+    startReview(items, "Pasted bill / receipt text");
+  });
+  document.getElementById("sampleReceiptBtn").addEventListener("click", () => {
+    document.getElementById("receiptText").value = SAMPLE_RECEIPT;
+    startReview(parseReceiptText(SAMPLE_RECEIPT, "sample-receipt"), "Sample Blinkit-style receipt");
+  });
+
+  document.getElementById("addStockForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const name = document.getElementById("stockName").value.trim();
+    if (!name) return;
+    const expiry = document.getElementById("stockExpiry").value;
+    addToStock({
+      name,
+      quantity: Number(document.getElementById("stockQty").value) || 1,
+      unit: document.getElementById("stockUnit").value,
+      category: categorySelect.value,
+      expiryDate: expiry || undefined,
+      source: "manual",
+    });
+    e.target.reset();
+    document.getElementById("stockQty").value = 1;
+    renderAll();
+    showToast(`🧊 ${name} added to stock`);
+  });
+}
+
 
 /* ------------------------------------------------------------------ */
 /* Capture flow                                                        */
@@ -428,6 +990,10 @@ async function handleUtterance(text) {
   if (parsed.health.length) {
     state.health.unshift(...parsed.health);
     created.push(`${parsed.health.length} health note(s)`);
+  }
+  if (parsed.stockUpdates && parsed.stockUpdates.length) {
+    const summaries = parsed.stockUpdates.map(applyStockUpdate).filter(Boolean);
+    if (summaries.length) created.push(`stock: ${summaries.join(", ")}`);
   }
 
   renderAll();
@@ -519,24 +1085,11 @@ function setupSnapshots() {
     const file = event.target.files[0];
     if (!file) return;
     const previewUrl = URL.createObjectURL(file);
-    const result = await MockAI.analyzeFridge(file);
-    result.shopping.forEach((item) => {
-      if (!state.shopping.some((s) => s.item.toLowerCase() === item.toLowerCase())) {
-        state.shopping.unshift({ item, done: false });
-      }
+    const result = await MockAI.extractReceiptImage(file);
+    startReview(result.items, result.source || "Screenshot / bill photo", {
+      demo: result.demo, notes: result.notes, previewUrl,
     });
-    renderAll();
-    prependPhotoCard(`
-      <span class="demo-badge">Demo inventory</span>
-      <h3>🧊 Fridge Brain</h3>
-      <ul>
-        ${result.items.map((i) => `<li class="${i.expires_in_days <= 1 ? "expiry-soon" : ""}">${escapeHtml(i.name)} · ${escapeHtml(i.qty)} · expires in ${i.expires_in_days}d</li>`).join("")}
-      </ul>
-      <p><strong>Cook first:</strong> ${result.cook_first.map(escapeHtml).join(" · ")}</p>
-      <p><strong>Added to shopping:</strong> ${result.shopping.map(escapeHtml).join(", ")}</p>
-      <ul>${result.notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>
-    `, previewUrl);
-    showToast("🧊 Fridge scanned (demo) — shopping updated");
+    showToast("🧾 Screenshot received — review extracted items before adding to stock");
     event.target.value = "";
   });
 }
@@ -599,28 +1152,37 @@ function launchConfetti() {
 /* Boot                                                                */
 /* ------------------------------------------------------------------ */
 
-document.getElementById("todayLabel").textContent = new Date().toLocaleDateString("en-IN", {
-  weekday: "short", day: "numeric", month: "short", year: "numeric",
-});
+if (typeof document !== "undefined") {
+  document.getElementById("todayLabel").textContent = new Date().toLocaleDateString("en-IN", {
+    weekday: "short", day: "numeric", month: "short", year: "numeric",
+  });
 
-document.getElementById("parseBtn").addEventListener("click", () => {
-  handleUtterance(document.getElementById("utteranceInput").value);
-});
+  document.getElementById("parseBtn").addEventListener("click", () => {
+    handleUtterance(document.getElementById("utteranceInput").value);
+  });
 
-document.getElementById("sampleBtn").addEventListener("click", () => {
-  const sample = "Paid ₹450 for cab, remind me to call Mom tomorrow, buy eggs and milk, headache since morning, finish packing, book airport cab, charge headphones";
-  document.getElementById("utteranceInput").value = sample;
-  handleUtterance(sample);
-});
+  document.getElementById("sampleBtn").addEventListener("click", () => {
+    const sample = "Paid ₹450 for cab, remind me to call Mom tomorrow, buy eggs and milk, headache since morning, finish packing, book airport cab, charge headphones";
+    document.getElementById("utteranceInput").value = sample;
+    handleUtterance(sample);
+  });
 
-document.getElementById("resetBtn").addEventListener("click", () => {
-  localStorage.removeItem(STORAGE_KEY);
-  state = seedState();
-  els.photoResults.innerHTML = "";
+  document.getElementById("resetBtn").addEventListener("click", () => {
+    localStorage.removeItem(STORAGE_KEY);
+    state = seedState();
+    els.photoResults.innerHTML = "";
+    pendingReview = null;
+    renderAll();
+    showToast("Demo reset ✨");
+  });
+
+  setupVoice();
+  setupSnapshots();
+  setupFridgeBrain();
   renderAll();
-  showToast("Demo reset ✨");
-});
+}
 
-setupVoice();
-setupSnapshots();
-renderAll();
+/* Node export for parser tests (ignored in browser) */
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { parseReceiptText, parseStockPhrase, parseUtteranceLocally, makeStockItem, inferCategory, SAMPLE_RECEIPT };
+}

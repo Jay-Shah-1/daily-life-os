@@ -57,8 +57,8 @@
         </label>
         <label class="snapshot-card" for="fridgeInput">
           <span class="snapshot-emoji">🧊</span>
-          <strong>Fridge snapshot</strong>
-          <small>Inventory · expiry · shopping</small>
+          <strong>Receipt / fridge screenshot</strong>
+          <small>Bill → review → stock tracked</small>
           <input id="fridgeInput" type="file" accept="image/*" hidden />
         </label>
       </div>
@@ -72,6 +72,59 @@
       <article class="summary-card glass"><span>🛒 To buy</span><strong id="statShopping">0</strong></article>
       <article class="summary-card glass"><span>🔥 Calories est.</span><strong id="statCalories">0</strong></article>
       <article class="summary-card glass"><span>💪 Protein est.</span><strong id="statProtein">0g</strong></article>
+      <article class="summary-card glass"><span>🧊 In stock</span><strong id="statStock">0</strong></article>
+    </section>
+
+    <!-- Fridge Brain: stock / inventory -->
+    <section class="panel glass fridge-panel" id="fridgeBrain">
+      <div class="section-head">
+        <div>
+          <h2>🧊 Fridge Brain — Stock</h2>
+          <p>Upload a screenshot, bill or receipt, review the items, and Fridge Brain keeps track of groceries, vegetables and everything stocked.</p>
+        </div>
+        <div class="stock-stats">
+          <span class="pill" id="stockCountPill">0 items</span>
+          <span class="pill warn-pill" id="stockExpiryPill">0 expiring</span>
+          <span class="pill warn-pill" id="stockLowPill">0 low</span>
+        </div>
+      </div>
+
+      <div class="fridge-tools">
+        <div class="receipt-box">
+          <label for="receiptText"><strong>📋 Paste bill / receipt text</strong> <small>(Blinkit, Zepto, BigBasket, DMart…)</small></label>
+          <textarea id="receiptText" rows="5" placeholder="Amul Taaza Milk 500 ml x 2  ₹66&#10;Tomato Desi 500 g  ₹24&#10;Onion 1 kg  ₹38&#10;Eggs 12 pc  ₹84&#10;Delivery charge  ₹25&#10;Grand Total  ₹237"></textarea>
+          <div class="capture-actions">
+            <button id="parseReceiptBtn" class="primary-btn" type="button">Extract items → review</button>
+            <button id="sampleReceiptBtn" class="ghost-btn" type="button">Try a sample receipt</button>
+            <label class="ghost-btn upload-btn" for="fridgeInput">📸 Upload screenshot / bill</label>
+          </div>
+          <p class="status">Text parsing is real and local. Photo/screenshot extraction is a labelled demo until an OCR/vision backend is connected — you always review before anything enters stock.</p>
+        </div>
+
+        <form id="addStockForm" class="add-stock-form">
+          <strong>➕ Add item manually</strong>
+          <input id="stockName" type="text" placeholder="Item name (e.g. Paneer)" required />
+          <div class="form-row">
+            <input id="stockQty" type="number" min="0" step="any" value="1" aria-label="Quantity" />
+            <select id="stockUnit" aria-label="Unit">
+              <option>pc</option><option>pack</option><option>kg</option><option>g</option>
+              <option>L</option><option>ml</option><option>bunch</option><option>dozen</option>
+            </select>
+            <select id="stockCategory" aria-label="Category"></select>
+          </div>
+          <label class="expiry-label">Expiry <input id="stockExpiry" type="date" /></label>
+          <button class="primary-btn" type="submit">Add to stock</button>
+        </form>
+      </div>
+
+      <div id="reviewQueue" aria-live="polite"></div>
+
+      <div class="stock-controls">
+        <input id="stockSearch" type="search" placeholder="🔍 Search stock… (milk, tomato, atta)" />
+        <select id="stockFilter" aria-label="Filter by category"><option value="All">All categories</option></select>
+        <button id="autoShoppingBtn" class="ghost-btn" type="button">🛒 Auto shopping list from low / finished</button>
+      </div>
+      <div id="stockGroups"></div>
     </section>
 
     <!-- Dynamic widget grid: tasklist widgets are created here from voice updates -->
