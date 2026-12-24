@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Daily Life OS — Capture. Sort. Done.</title>
+  <meta name="description" content="Voice and photo capture turned into tasks, expenses, shopping, nutrition and fridge inventory widgets." />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✨</text></svg>" />
+</head>
+<body>
+  <div class="orb orb-a"></div>
+  <div class="orb orb-b"></div>
+  <div class="orb orb-c"></div>
+
+  <header class="topbar glass">
+    <div class="brand">
+      <div class="logo">✨</div>
+      <div>
+        <h1>Daily Life OS</h1>
+        <p>Capture by voice &amp; photo. Widgets do the sorting.</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="todayLabel" class="pill"></span>
+      <button id="resetBtn" class="ghost-btn" type="button">Reset demo</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- Capture panel -->
+    <section class="panel glass capture-panel">
+      <h2>🎙️ Life Capture Pin</h2>
+      <p class="hint">Speak or type one messy update. Tasks become a fancy widget; expenses, shopping, reminders and health notes are sorted automatically.</p>
+
+      <div class="capture-row">
+        <button id="micBtn" class="mic-btn" type="button" aria-label="Start voice capture">
+          <span class="mic-ring"></span>
+          <span class="mic-icon">🎙️</span>
+        </button>
+        <div class="capture-input-wrap">
+          <textarea id="utteranceInput" rows="3" placeholder="e.g. Paid ₹450 for cab, remind me to call Mom tomorrow, buy eggs and milk, finish packing, book airport cab, charge headphones"></textarea>
+          <div class="capture-actions">
+            <button id="parseBtn" class="primary-btn" type="button">Create widgets ✨</button>
+            <button id="sampleBtn" class="ghost-btn" type="button">Try a sample update</button>
+          </div>
+          <p id="voiceStatus" class="status">Voice uses the Web Speech API where available. Text always works.</p>
+        </div>
+      </div>
+
+      <div class="snapshot-row">
+        <label class="snapshot-card" for="foodInput">
+          <span class="snapshot-emoji">🍽️</span>
+          <strong>Food snapshot</strong>
+          <small>Calories · protein · macros</small>
+          <input id="foodInput" type="file" accept="image/*" hidden />
+        </label>
+        <label class="snapshot-card" for="fridgeInput">
+          <span class="snapshot-emoji">🧊</span>
+          <strong>Fridge snapshot</strong>
+          <small>Inventory · expiry · shopping</small>
+          <input id="fridgeInput" type="file" accept="image/*" hidden />
+        </label>
+      </div>
+      <p class="demo-note">Prototype note: parsing and photo analysis are local demo mocks behind adapter stubs — see <code>docs/ai-adapters.md</code> to plug in a real LLM/vision API.</p>
+    </section>
+
+    <!-- Summary strip -->
+    <section class="summary-grid" aria-label="Today summary">
+      <article class="summary-card glass"><span>✅ Tasks open</span><strong id="statTasks">0</strong></article>
+      <article class="summary-card glass"><span>💸 Spent logged</span><strong id="statSpend">₹0</strong></article>
+      <article class="summary-card glass"><span>🛒 To buy</span><strong id="statShopping">0</strong></article>
+      <article class="summary-card glass"><span>🔥 Calories est.</span><strong id="statCalories">0</strong></article>
+      <article class="summary-card glass"><span>💪 Protein est.</span><strong id="statProtein">0g</strong></article>
+    </section>
+
+    <!-- Dynamic widget grid: tasklist widgets are created here from voice updates -->
+    <section>
+      <div class="section-head">
+        <h2>✨ Your widgets</h2>
+        <p>Every tasklist detected from a pin update gets its own widget.</p>
+      </div>
+      <div id="widgetGrid" class="widget-grid"></div>
+    </section>
+
+    <!-- Sorted streams -->
+    <section class="streams-grid">
+      <article class="panel glass">
+        <h3>💸 Expenses</h3>
+        <ul id="expenseList" class="stream-list"></ul>
+      </article>
+      <article class="panel glass">
+        <h3>🛒 Shopping</h3>
+        <ul id="shoppingList" class="stream-list"></ul>
+      </article>
+      <article class="panel glass">
+        <h3>⏰ Reminders</h3>
+        <ul id="reminderList" class="stream-list"></ul>
+      </article>
+      <article class="panel glass">
+        <h3>❤️ Health notes</h3>
+        <ul id="healthList" class="stream-list"></ul>
+      </article>
+    </section>
+
+    <!-- Photo result cards -->
+    <section id="photoResults" class="photo-grid" aria-live="polite"></section>
+  </main>
+
+  <footer class="footer">
+    Daily Life OS prototype · Data stays in your browser · Mock AI — plug in a real model via the adapter contract
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <canvas id="confettiCanvas"></canvas>
+
+  <script src="app.js"></script>
+</body>
+</html>

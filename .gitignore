@@ -1,0 +1,19 @@
+# Secrets — never commit API keys
+.env
+.env.*
+*.key
+*.pem
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+
+# Node (if tooling is added later)
+node_modules/
+dist/
+
+# Firmware build output
+firmware/build/
+*.bin
+*.elf
