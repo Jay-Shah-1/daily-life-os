@@ -1,0 +1,277 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		C5125F731FB11EA77D60781F /* DailyLifeOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6001CC92EC08DD78148EE8D3 /* DailyLifeOSApp.swift */; };
+		D3AFAAFAC93B17498DE169AB /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC7968A585FF669EA0CDC955 /* Models.swift */; };
+		B4FF8B4F28C6477B1E21C322 /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7D836533B76F5A8F30D160E /* Store.swift */; };
+		FE1D4B91404FEAE54BFA6338 /* Parser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15E6F2DB6E87CEE00CFDF980 /* Parser.swift */; };
+		FBF28CF2685EA7ABEA95A84F /* Speech.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35CB27B684A264B2ADC750D6 /* Speech.swift */; };
+		13FCD6A3967D6ABF0FDB9FAF /* OCR.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1D38818B58D6E649FB77F6C /* OCR.swift */; };
+		C54DC89EA7FC8325296EBAA6 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACD9CB1081D361DD73467DE4 /* Theme.swift */; };
+		A72F62A7374267F58088B328 /* CaptureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E93B7F26F88265B433DC2C9 /* CaptureView.swift */; };
+		9C80D0D6FA2E7AFCDDFEEB37 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3850F21748CAC10215DCE07D /* DashboardView.swift */; };
+		3D55237B7381F52485CC19B0 /* FridgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DC44A303BA8560292EC77CA /* FridgeView.swift */; };
+		87CB65F9C93500961D46E21D /* ScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF1B7CB20BD1C8DE62E15D17 /* ScanView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		D577C8B5F35E4C056CD95BB5 /* DailyLifeOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DailyLifeOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		6001CC92EC08DD78148EE8D3 /* DailyLifeOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyLifeOSApp.swift; sourceTree = "<group>"; };
+		AC7968A585FF669EA0CDC955 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		D7D836533B76F5A8F30D160E /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
+		15E6F2DB6E87CEE00CFDF980 /* Parser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Parser.swift; sourceTree = "<group>"; };
+		35CB27B684A264B2ADC750D6 /* Speech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Speech.swift; sourceTree = "<group>"; };
+		B1D38818B58D6E649FB77F6C /* OCR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCR.swift; sourceTree = "<group>"; };
+		ACD9CB1081D361DD73467DE4 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		3E93B7F26F88265B433DC2C9 /* CaptureView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureView.swift; sourceTree = "<group>"; };
+		3850F21748CAC10215DCE07D /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
+		8DC44A303BA8560292EC77CA /* FridgeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FridgeView.swift; sourceTree = "<group>"; };
+		CF1B7CB20BD1C8DE62E15D17 /* ScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		1F079A460F05BE47AE752CF4 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		8E1911AC18AAF8EF60314026 = {
+			isa = PBXGroup;
+			children = (
+				8FC0ABC3E62F64B473CC54BA /* DailyLifeOS */,
+				D577C8B5F35E4C056CD95BB5 /* DailyLifeOS.app */,
+			);
+			sourceTree = "<group>";
+		};
+		8FC0ABC3E62F64B473CC54BA /* DailyLifeOS */ = {
+			isa = PBXGroup;
+			children = (
+				6001CC92EC08DD78148EE8D3 /* DailyLifeOSApp.swift */,
+				AC7968A585FF669EA0CDC955 /* Models.swift */,
+				D7D836533B76F5A8F30D160E /* Store.swift */,
+				15E6F2DB6E87CEE00CFDF980 /* Parser.swift */,
+				35CB27B684A264B2ADC750D6 /* Speech.swift */,
+				B1D38818B58D6E649FB77F6C /* OCR.swift */,
+				ACD9CB1081D361DD73467DE4 /* Theme.swift */,
+				3E93B7F26F88265B433DC2C9 /* CaptureView.swift */,
+				3850F21748CAC10215DCE07D /* DashboardView.swift */,
+				8DC44A303BA8560292EC77CA /* FridgeView.swift */,
+				CF1B7CB20BD1C8DE62E15D17 /* ScanView.swift */,
+			);
+			path = DailyLifeOS;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		81C02ED3A5B4A2BD8BB2B3AF /* DailyLifeOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1AEA94CBCC4C40525EDBC217 /* Build configuration list for PBXNativeTarget "DailyLifeOS" */;
+			buildPhases = (
+				1C1C8CB5437D5F959A749A89 /* Sources */,
+				1F079A460F05BE47AE752CF4 /* Frameworks */,
+				FE76BE1E4524C8B19F1F4565 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DailyLifeOS;
+			productReference = D577C8B5F35E4C056CD95BB5 /* DailyLifeOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		E8C6C6BE0E32DAF77704E4D2 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					81C02ED3A5B4A2BD8BB2B3AF = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = 71145FFE106102D4A0F67955 /* Build configuration list for PBXProject "DailyLifeOS" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 8E1911AC18AAF8EF60314026;
+			productRefGroup = 8E1911AC18AAF8EF60314026;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				81C02ED3A5B4A2BD8BB2B3AF /* DailyLifeOS */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		FE76BE1E4524C8B19F1F4565 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		1C1C8CB5437D5F959A749A89 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C5125F731FB11EA77D60781F /* DailyLifeOSApp.swift in Sources */,
+				D3AFAAFAC93B17498DE169AB /* Models.swift in Sources */,
+				B4FF8B4F28C6477B1E21C322 /* Store.swift in Sources */,
+				FE1D4B91404FEAE54BFA6338 /* Parser.swift in Sources */,
+				FBF28CF2685EA7ABEA95A84F /* Speech.swift in Sources */,
+				13FCD6A3967D6ABF0FDB9FAF /* OCR.swift in Sources */,
+				C54DC89EA7FC8325296EBAA6 /* Theme.swift in Sources */,
+				A72F62A7374267F58088B328 /* CaptureView.swift in Sources */,
+				9C80D0D6FA2E7AFCDDFEEB37 /* DashboardView.swift in Sources */,
+				3D55237B7381F52485CC19B0 /* FridgeView.swift in Sources */,
+				87CB65F9C93500961D46E21D /* ScanView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		5C241C3E27205093E6C9D516 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C4AF728C210A833FCDC6355B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		9491A3C62B8ED6E4C8E8475F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchStoryboardName = "";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Daily Life OS scans receipts, bills and food photos to update your stock and nutrition.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Daily Life OS listens to your voice updates to create tasks, expenses and stock updates.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Daily Life OS reads receipt screenshots and food photos you pick to update stock and nutrition.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Daily Life OS transcribes your spoken updates on-device to sort them into tasks, expenses and stock.";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jayshah.dailylifeos;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		2E47F045A14D228A84496EDC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchStoryboardName = "";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Daily Life OS scans receipts, bills and food photos to update your stock and nutrition.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Daily Life OS listens to your voice updates to create tasks, expenses and stock updates.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Daily Life OS reads receipt screenshots and food photos you pick to update stock and nutrition.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Daily Life OS transcribes your spoken updates on-device to sort them into tasks, expenses and stock.";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jayshah.dailylifeos;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		71145FFE106102D4A0F67955 /* Build configuration list for PBXProject "DailyLifeOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5C241C3E27205093E6C9D516 /* Debug */,
+				C4AF728C210A833FCDC6355B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1AEA94CBCC4C40525EDBC217 /* Build configuration list for PBXNativeTarget "DailyLifeOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9491A3C62B8ED6E4C8E8475F /* Debug */,
+				2E47F045A14D228A84496EDC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = E8C6C6BE0E32DAF77704E4D2 /* Project object */;
+}
